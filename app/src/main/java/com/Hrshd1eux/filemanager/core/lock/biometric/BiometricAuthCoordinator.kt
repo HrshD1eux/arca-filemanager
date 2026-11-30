@@ -48,8 +48,8 @@ class BiometricAuthCoordinator(
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             // Android 6.0 to 9.0 legacy fingerprint manager fallback
+            @Suppress("DEPRECATION")
             return try {
-                @Suppress("DEPRECATION")
                 val fingerprintManager = ctx.getSystemService(Context.FINGERPRINT_SERVICE) as? android.hardware.fingerprint.FingerprintManager
                 if (fingerprintManager == null || !fingerprintManager.isHardwareDetected) {
                     BiometricCapabilityStatus.NO_HARDWARE

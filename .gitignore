@@ -24,3 +24,5 @@ keystore/
 # Developer local assets
 devlogo.svg
 sync_devlogo.py
+gemini.md
+GEMINI.md
