@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ARCA</string>
+    <string name="app_name">ARCA File Manager</string>
     <string name="app_tagline">ব্যক্তিগত ও স্থানীয় ফাইল ম্যানেজার</string>
     <string name="home_title">আমার ফাইল</string>
     <string name="settings_title">সেটিংস</string>

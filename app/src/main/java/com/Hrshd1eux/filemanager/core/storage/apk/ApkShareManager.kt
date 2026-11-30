@@ -279,7 +279,7 @@ class ApkShareManager(
 
         val sanitizedApp = sanitizeFileName(app.appName)
         val sanitizedVer = sanitizeFileName(app.versionName ?: "v${app.versionCode ?: 0}")
-        val authority = "${context?.packageName ?: "com.Hrshd1eux.filemanager"}.fileprovider"
+        val authority = "${context?.packageName ?: "hrshd1eux.arca.filemanager"}.fileprovider"
         val buffer = ByteArray(STREAMING_BUFFER_BYTES)
 
         cleanupOldCopies(cacheDir)
@@ -569,7 +569,7 @@ class ApkShareManager(
 
         cleanupOldCopies(cacheDir)
         val sharedDir = File(cacheDir, SHARED_APKS_DIR_NAME).apply { if (!exists()) mkdirs() }
-        val authority = "${context?.packageName ?: "com.Hrshd1eux.filemanager"}.fileprovider"
+        val authority = "${context?.packageName ?: "hrshd1eux.arca.filemanager"}.fileprovider"
 
         val allCopiedFiles = ArrayList<File>()
         val allUris = ArrayList<Uri>()

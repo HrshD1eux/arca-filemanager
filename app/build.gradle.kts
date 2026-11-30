@@ -21,7 +21,7 @@ android {
         ?: defaultVersionName
 
     defaultConfig {
-        applicationId = "com.Hrshd1eux.filemanager"
+        applicationId = "hrshd1eux.arca.filemanager"
         minSdk = 26
         targetSdk = 35
         versionCode = dynamicVersionCode

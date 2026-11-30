@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ARCA</string>
+    <string name="app_name">ARCA File Manager</string>
     <string name="app_tagline">தனிப்பட்ட மற்றும் உள்நாட்டு கோப்பு மேலாளர்</string>
     <string name="home_title">என் கோப்புகள்</string>
     <string name="settings_title">அமைப்புகள்</string>
