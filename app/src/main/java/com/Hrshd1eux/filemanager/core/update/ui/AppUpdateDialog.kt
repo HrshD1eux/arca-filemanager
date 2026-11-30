@@ -341,13 +341,20 @@ fun AppUpdateDialog(
                             )
 
                             if (release.releaseNotes.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "What's New",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 160.dp)
+                                        .heightIn(max = 180.dp)
                                 ) {
                                     Column(
                                         modifier = Modifier

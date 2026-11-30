@@ -102,4 +102,35 @@ class AppUpdateManagerTest {
         // Already on 1.6.26 -> false
         assertFalse(AppUpdateManager.shouldPromptForUpdate("1.6.26", release126, null))
     }
+
+    @Test
+    fun formatReleaseNotes_handlesEmptyOrBlank() {
+        val result = AppUpdateManager.formatReleaseNotes("")
+        assertTrue(result.contains("Performance improvements"))
+    }
+
+    @Test
+    fun formatReleaseNotes_stripsFullChangelogLinkOnly() {
+        val raw = "**Full Changelog**: https://github.com/HrshD1eux/arca-filemanager/compare/v1.6.45...v1.6.46"
+        val result = AppUpdateManager.formatReleaseNotes(raw)
+        assertTrue(result.contains("Performance improvements"))
+        assertFalse(result.contains("Full Changelog"))
+    }
+
+    @Test
+    fun formatReleaseNotes_cleansGitHubCommitTrailersAndBulletPoints() {
+        val raw = """
+            ## What's Changed
+            * fix(audio): query MediaStore audio collection by @HrshD1eux in https://github.com/HrshD1eux/arca-filemanager/pull/42
+            * feat(drop): auto-refresh web portal by @HrshD1eux in https://github.com/HrshD1eux/arca-filemanager/pull/43
+            **Full Changelog**: https://github.com/HrshD1eux/arca-filemanager/compare/v1.6.45...v1.6.46
+        """.trimIndent()
+
+        val result = AppUpdateManager.formatReleaseNotes(raw)
+        assertTrue(result.contains("• fix(audio): query MediaStore audio collection"))
+        assertTrue(result.contains("• feat(drop): auto-refresh web portal"))
+        assertFalse(result.contains("by @HrshD1eux"))
+        assertFalse(result.contains("https://github.com"))
+        assertFalse(result.contains("Full Changelog"))
+    }
 }
