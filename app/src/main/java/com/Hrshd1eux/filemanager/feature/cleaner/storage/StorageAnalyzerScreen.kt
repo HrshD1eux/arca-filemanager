@@ -105,6 +105,7 @@ import com.Hrshd1eux.filemanager.core.cleaner.model.OldFileThreshold
 import com.Hrshd1eux.filemanager.core.designsystem.FolderYellow
 import com.Hrshd1eux.filemanager.core.designsystem.VaultEmerald
 import com.Hrshd1eux.filemanager.core.designsystem.ZipOrange
+import com.Hrshd1eux.filemanager.core.designsystem.components.InlineTagBadge
 import com.Hrshd1eux.filemanager.core.search.model.CategoryFilter
 import com.Hrshd1eux.filemanager.core.storage.model.AppTypeFilter
 import com.Hrshd1eux.filemanager.core.storage.model.InstalledAppInfo
@@ -487,13 +488,19 @@ private fun OverviewTabContent(
                             text = "Internal Storage",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "$usedFormatted of $totalFormatted",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -868,17 +875,22 @@ private fun LargeFilesTabContent(
             Text(
                 text = "${uiState.largeFiles.size} items",
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (uiState.selectedIds.isNotEmpty()) {
                     TextButton(onClick = onClearSelection) {
-                        Text("Clear (${uiState.selectedIds.size})")
+                        Text("Clear (${uiState.selectedIds.size})", maxLines = 1, softWrap = false)
                     }
                 } else if (uiState.largeFiles.isNotEmpty()) {
                     TextButton(onClick = onSelectAll) {
-                        Text("Select All")
+                        Text("Select All", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -961,17 +973,22 @@ private fun DuplicatesTabContent(
             Text(
                 text = "${uiState.duplicateResult.groups.size} groups • ${FileFormatter.formatFileSize(uiState.duplicateResult.totalWastedBytes)} wasted",
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (uiState.selectedIds.isNotEmpty()) {
                     TextButton(onClick = onClearSelection) {
-                        Text("Clear (${uiState.selectedIds.size})")
+                        Text("Clear (${uiState.selectedIds.size})", maxLines = 1, softWrap = false)
                     }
                 } else if (uiState.duplicateResult.groups.isNotEmpty()) {
                     TextButton(onClick = onSelectAll) {
-                        Text("Select Duplicates")
+                        Text("Select Duplicates", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1073,17 +1090,22 @@ private fun OldFilesTabContent(
             Text(
                 text = "${uiState.oldFiles.size} items",
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (uiState.selectedIds.isNotEmpty()) {
                     TextButton(onClick = onClearSelection) {
-                        Text("Clear (${uiState.selectedIds.size})")
+                        Text("Clear (${uiState.selectedIds.size})", maxLines = 1, softWrap = false)
                     }
                 } else if (uiState.oldFiles.isNotEmpty()) {
                     TextButton(onClick = onSelectAll) {
-                        Text("Select All")
+                        Text("Select All", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1139,17 +1161,22 @@ private fun ArchivesTabContent(
             Text(
                 text = "${uiState.archives.size} archive packages",
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (uiState.selectedIds.isNotEmpty()) {
                     TextButton(onClick = onClearSelection) {
-                        Text("Clear (${uiState.selectedIds.size})")
+                        Text("Clear (${uiState.selectedIds.size})", maxLines = 1, softWrap = false)
                     }
                 } else if (uiState.archives.isNotEmpty()) {
                     TextButton(onClick = onSelectAll) {
-                        Text("Select All")
+                        Text("Select All", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1232,17 +1259,22 @@ private fun EmptyFoldersTabContent(
             Text(
                 text = "${uiState.emptyFolders.size} empty directories",
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (uiState.selectedIds.isNotEmpty()) {
                     TextButton(onClick = onClearSelection) {
-                        Text("Clear (${uiState.selectedIds.size})")
+                        Text("Clear (${uiState.selectedIds.size})", maxLines = 1, softWrap = false)
                     }
                 } else if (uiState.emptyFolders.isNotEmpty()) {
                     TextButton(onClick = onSelectAll) {
-                        Text("Select All")
+                        Text("Select All", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1389,7 +1421,9 @@ private fun CleanupItemCard(
                 text = FileFormatter.formatFileSize(candidate.size),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -1415,7 +1449,10 @@ private fun DuplicateGroupCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
                     val badgeColor = if (group.matchLevel == DuplicateMatchLevel.CONFIRMED_HASH_MATCH) {
                         VaultEmerald
                     } else {
@@ -1432,7 +1469,9 @@ private fun DuplicateGroupCard(
                             text = if (group.matchLevel == DuplicateMatchLevel.CONFIRMED_HASH_MATCH) "SHA-256 Confirmed" else "Possible Match",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = badgeColor
+                            color = badgeColor,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -1440,15 +1479,20 @@ private fun DuplicateGroupCard(
                     Text(
                         text = "${group.files.size} copies",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "${FileFormatter.formatFileSize(group.wastedBytes)} wasted",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
@@ -1495,21 +1539,23 @@ private fun DuplicateGroupCard(
                                 }
                             }
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
                                 text = node.name,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             if (index == 0) {
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "[Original]",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
+                                InlineTagBadge(
+                                    text = "ORIGINAL",
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -1526,7 +1572,9 @@ private fun DuplicateGroupCard(
                         Text(
                             text = FileFormatter.formatFileSize(node.size),
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         if (onPreviewFile != null) {
                             IconButton(
