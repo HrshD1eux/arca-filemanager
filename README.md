@@ -26,6 +26,57 @@
 
 ---
 
+## 📸 Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="20%">
+      <a href="screenshots/01-home.png"><img src="screenshots/01-home.png" alt="Home Dashboard" width="180" /></a><br />
+      <sub><b>Home Dashboard</b></sub>
+    </td>
+    <td align="center" width="20%">
+      <a href="screenshots/02-browser.png"><img src="screenshots/02-browser.png" alt="File Browser" width="180" /></a><br />
+      <sub><b>File Browser</b></sub>
+    </td>
+    <td align="center" width="20%">
+      <a href="screenshots/03-arca-drop.png"><img src="screenshots/03-arca-drop.png" alt="ARCA Drop Wi-Fi Transfer" width="180" /></a><br />
+      <sub><b>ARCA Drop (Wi-Fi)</b></sub>
+    </td>
+    <td align="center" width="20%">
+      <a href="screenshots/04-vault.png"><img src="screenshots/04-vault.png" alt="Encrypted Vault" width="180" /></a><br />
+      <sub><b>Private Vault</b></sub>
+    </td>
+    <td align="center" width="20%">
+      <a href="screenshots/05-cleaner.png"><img src="screenshots/05-cleaner.png" alt="Storage Analyzer" width="180" /></a><br />
+      <sub><b>Storage Analyzer</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="20%">
+      <a href="screenshots/06-images.png"><img src="screenshots/06-images.png" alt="Timeline Media Browser" width="180" /></a><br />
+      <sub><b>Images Timeline</b></sub>
+    </td>
+    <td align="center" width="20%">
+      <a href="screenshots/07-pdf-viewer.png"><img src="screenshots/07-pdf-viewer.png" alt="Built-in PDF Viewer" width="180" /></a><br />
+      <sub><b>PDF Viewer</b></sub>
+    </td>
+    <td align="center" width="20%">
+      <a href="screenshots/08-audio-player.png"><img src="screenshots/08-audio-player.png" alt="Background Audio Player" width="180" /></a><br />
+      <sub><b>Audio Player</b></sub>
+    </td>
+    <td align="center" width="20%">
+      <a href="screenshots/09-archive.png"><img src="screenshots/09-archive.png" alt="Archive Explorer" width="180" /></a><br />
+      <sub><b>Archive Viewer</b></sub>
+    </td>
+    <td align="center" width="20%">
+      <a href="screenshots/10-search.png"><img src="screenshots/10-search.png" alt="Instant Local Search" width="180" /></a><br />
+      <sub><b>Instant Search</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## ✨ Features
 
 - **🛡️ Fully Offline-First & Private:** No telemetry, no analytics SDKs, no cloud account requirements.

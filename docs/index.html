@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ARCA File Manager | Modern, Fast & Private Android File Manager</title>
   <meta name="description" content="ARCA is a privacy-first, offline-first Android file manager built with Jetpack Compose & Material 3. Multi-archive, encrypted vault, network storage, and zero tracking.">
-  <link rel="stylesheet" href="styles.css?v=1.6.22">
+  <link rel="stylesheet" href="styles.css?v=1.6.52">
   <link rel="icon" type="image/png" href="assets/logo.png">
   <link rel="apple-touch-icon" href="assets/logo.png">
   <style>
@@ -49,12 +49,12 @@
     .arch-domain .arch-specs li::before { background: #FAF5FF; color: #7C3AED; }
     .arch-engine .arch-specs li::before { background: #F0F9FF; color: #0284C7; }
     .arch-security .arch-specs li::before { background: #ECFDF5; color: #059669; }
-    .coming-soon-card { background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%); border: 1px solid #E2E8F0; border-radius: 20px; padding: 48px 32px; text-align: center; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); max-width: 860px; margin: 32px auto 0; }
-    .coming-soon-badge-pill { display: inline-flex; align-items: center; gap: 8px; background: #EFF6FF; color: #2563EB; font-size: 0.82rem; font-weight: 700; padding: 6px 14px; border-radius: 9999px; border: 1px solid #BFDBFE; margin-bottom: 18px; }
-    .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #2563EB; animation: pulse-ring 1.8s infinite; }
-    @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(37,99,235,0.7); } 70% { box-shadow: 0 0 0 8px rgba(37,99,235,0); } 100% { box-shadow: 0 0 0 0 rgba(37,99,235,0); } }
-    .coming-soon-preview-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 720px; margin: 0 auto 32px; }
-    .preview-feature-pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 9999px; font-size: 0.86rem; font-weight: 600; color: #0F172A; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+    .screenshots-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; margin-top: 32px; }
+    .screenshot-card { font: inherit; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; padding: 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.05); display: flex; flex-direction: column; cursor: pointer; text-align: left; }
+    .screenshot-thumb { width: 100%; border-radius: 10px; overflow: hidden; background: #EEF4FF; }
+    .screenshot-thumb img { width: 100%; height: auto; display: block; }
+    @media (max-width: 1024px) { .screenshots-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 640px) { .screenshots-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
   </style>
 </head>
 <body>
@@ -384,62 +384,141 @@
       </div>
     </section>
 
-    <!-- Screenshots Showcase Section (Coming Soon) -->
+    <!-- Screenshots Showcase Section -->
     <section id="screenshots" class="container">
       <div class="section-title">
         <span class="section-tag">Visual Tour</span>
         <h2>Application Screenshots</h2>
-        <p>Obsidian AMOLED interface, fluid micro-interactions, and visual workflows.</p>
+        <p>Material 3 interface, adaptive light &amp; Obsidian AMOLED themes, and offline workflows. Click any screen to enlarge.</p>
       </div>
 
-      <div class="coming-soon-card">
-        <div class="coming-soon-badge-pill">
-          <span class="pulse-dot"></span>
-          <span>Coming Soon</span>
-        </div>
-        <h3>Screenshots & Interactive Preview Coming Soon</h3>
-        <p class="coming-soon-desc">
-          We are preparing high-resolution screenshot galleries, AMOLED obsidian walkthroughs, and animated screen captures for the upcoming release.
-        </p>
+      <div class="screenshots-grid">
+        <button type="button" class="screenshot-card" data-index="0">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/01-home.png" alt="ARCA Home Dashboard showing storage summary, SD card, quick access, and file categories" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>Home Dashboard</h3>
+            <p>Storage usage, drives, quick access, and smart categories.</p>
+          </div>
+        </button>
 
-        <div class="coming-soon-preview-grid">
-          <div class="preview-feature-pill">
-            <span>📁</span>
-            <span>Obsidian AMOLED Explorer</span>
+        <button type="button" class="screenshot-card" data-index="1">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/02-browser.png" alt="ARCA File Browser navigating internal storage folders with breadcrumb bar" loading="lazy">
           </div>
-          <div class="preview-feature-pill">
-            <span>🔐</span>
-            <span>Hardware-Backed Biometric Vault</span>
+          <div class="screenshot-meta">
+            <h3>File Browser</h3>
+            <p>Breadcrumb directory navigation, atomic transfers &amp; batch actions.</p>
           </div>
-          <div class="preview-feature-pill">
-            <span>📊</span>
-            <span>Dual-Engine Storage Analyzer</span>
-          </div>
-          <div class="preview-feature-pill">
-            <span>🌐</span>
-            <span>Local Wi-Fi PC Transfer Interface</span>
-          </div>
-          <div class="preview-feature-pill">
-            <span>📦</span>
-            <span>Multi-Archive Extraction Hub</span>
-          </div>
-          <div class="preview-feature-pill">
-            <span>⚡</span>
-            <span>Sequential Batch Renamer</span>
-          </div>
-        </div>
+        </button>
 
-        <div class="coming-soon-actions">
-          <a href="https://github.com/HrshD1eux/arca-filemanager/releases/latest" class="btn btn-primary" target="_blank" rel="noopener">
-            ⬇️ Download Latest APK
-          </a>
-          <a href="https://github.com/HrshD1eux/arca-filemanager" class="btn btn-outline" target="_blank" rel="noopener">
-            ⭐ Explore on GitHub
-          </a>
-        </div>
+        <button type="button" class="screenshot-card" data-index="2">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/03-arca-drop.png" alt="ARCA Drop Wi-Fi transfer portal displaying QR code, local URL, and 6-digit session PIN" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>ARCA Drop</h3>
+            <p>Zero-cloud Wi-Fi browser portal with QR code &amp; 6-digit PIN.</p>
+          </div>
+        </button>
+
+        <button type="button" class="screenshot-card" data-index="3">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/04-vault.png" alt="ARCA Private Vault setup screen with AES-256 encryption and recovery disclosure" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>Private Vault</h3>
+            <p>Hardware-backed AES-256 encryption locked by PIN or biometrics.</p>
+          </div>
+        </button>
+
+        <button type="button" class="screenshot-card" data-index="4">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/05-cleaner.png" alt="ARCA Storage Analyzer showing internal storage bar, quick cleanup tools, and category sizes" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>Storage Analyzer</h3>
+            <p>Breakdown by category plus Large Files, SHA-256 Duplicates &amp; Old Files.</p>
+          </div>
+        </button>
+
+        <button type="button" class="screenshot-card" data-index="5">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/06-images.png" alt="ARCA Images category view grouped chronologically with WebP thumbnails" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>Images Timeline</h3>
+            <p>Date-grouped photo library with instant thumbnails and sort filters.</p>
+          </div>
+        </button>
+
+        <button type="button" class="screenshot-card" data-index="6">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/07-pdf-viewer.png" alt="ARCA built-in PDF viewer displaying multi-page document with bottom toolbar" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>PDF Viewer</h3>
+            <p>Offline document reader with page navigation and quick file actions.</p>
+          </div>
+        </button>
+
+        <button type="button" class="screenshot-card" data-index="7">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/08-audio-player.png" alt="ARCA built-in audio player Now Playing sheet with codec badge and playback controls" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>Audio Player</h3>
+            <p>Foreground background playback with lockscreen media controls.</p>
+          </div>
+        </button>
+
+        <button type="button" class="screenshot-card" data-index="8">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/09-archive.png" alt="ARCA Archive Viewer inspecting Design_Assets_v2.zip contents before extraction" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>Archive Viewer</h3>
+            <p>Browse inside ZIP, 7z, TAR, RAR &amp; ISO archives, verify, and extract.</p>
+          </div>
+        </button>
+
+        <button type="button" class="screenshot-card" data-index="9">
+          <div class="screenshot-thumb">
+            <img src="assets/screenshots/10-search.png" alt="ARCA Instant Search results with filter chips for location, case sensitivity, and matching mode" loading="lazy">
+          </div>
+          <div class="screenshot-meta">
+            <h3>Instant Search</h3>
+            <p>Fast local file search with case-sensitive and pattern filters.</p>
+          </div>
+        </button>
+      </div>
+
+      <div class="screenshots-cta">
+        <a href="https://github.com/HrshD1eux/arca-filemanager/releases/latest" class="btn btn-primary" target="_blank" rel="noopener">
+          ⬇️ Download Latest APK
+        </a>
+        <a href="https://github.com/HrshD1eux/arca-filemanager" class="btn btn-outline" target="_blank" rel="noopener">
+          ⭐ Explore on GitHub
+        </a>
       </div>
     </section>
   </main>
+
+  <div id="lightboxModal" class="lightbox-modal" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle" aria-hidden="true">
+    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="Close screenshot preview">&times;</button>
+    <div class="lightbox-dialog">
+      <div class="lightbox-stage">
+        <button type="button" class="lightbox-nav" id="lightboxPrev" aria-label="Previous screenshot">&#8249;</button>
+        <img id="lightboxImg" class="lightbox-img" src="" alt="">
+        <button type="button" class="lightbox-nav" id="lightboxNext" aria-label="Next screenshot">&#8250;</button>
+      </div>
+      <div class="lightbox-caption">
+        <strong id="lightboxTitle"></strong>
+        <span id="lightboxDesc"></span>
+      </div>
+    </div>
+  </div>
 
   <footer>
     <div class="container">
@@ -458,6 +537,62 @@
       </div>
     </div>
   </footer>
+
+  <script>
+    (function () {
+      const cards = Array.from(document.querySelectorAll('.screenshot-card'));
+      const modal = document.getElementById('lightboxModal');
+      const img = document.getElementById('lightboxImg');
+      const title = document.getElementById('lightboxTitle');
+      const desc = document.getElementById('lightboxDesc');
+      const prevBtn = document.getElementById('lightboxPrev');
+      const nextBtn = document.getElementById('lightboxNext');
+      const closeBtn = document.getElementById('lightboxClose');
+      let current = 0;
+
+      function render(index) {
+        current = (index + cards.length) % cards.length;
+        const card = cards[current];
+        const cardImg = card.querySelector('img');
+        img.src = cardImg.getAttribute('src');
+        img.alt = cardImg.getAttribute('alt');
+        title.textContent = (current + 1) + ' / ' + cards.length + ' • ' + card.querySelector('h3').textContent;
+        desc.textContent = card.querySelector('p').textContent;
+      }
+
+      function openLightbox(index) {
+        render(index);
+        modal.classList.add('open');
+        modal.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+        closeBtn.focus();
+      }
+
+      function closeLightbox() {
+        modal.classList.remove('open');
+        modal.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = '';
+      }
+
+      cards.forEach((card, idx) => {
+        card.addEventListener('click', () => openLightbox(idx));
+      });
+
+      prevBtn.addEventListener('click', (e) => { e.stopPropagation(); render(current - 1); });
+      nextBtn.addEventListener('click', (e) => { e.stopPropagation(); render(current + 1); });
+      closeBtn.addEventListener('click', closeLightbox);
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeLightbox();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (!modal.classList.contains('open')) return;
+        if (e.key === 'Escape') closeLightbox();
+        if (e.key === 'ArrowLeft') render(current - 1);
+        if (e.key === 'ArrowRight') render(current + 1);
+      });
+    })();
+  </script>
 
 </body>
 </html>
