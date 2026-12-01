@@ -78,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -121,6 +122,7 @@ fun TrashScreen(
     var showBulkShredDialog by remember { mutableStateOf(false) }
     var entryToPreview by remember { mutableStateOf<TrashEntry?>(null) }
     var showSelectionOverflowMenu by remember { mutableStateOf(false) }
+    var showStandardOverflowMenu by remember { mutableStateOf(false) }
     var showBatchPropertiesDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -143,7 +145,9 @@ fun TrashScreen(
                         Text(
                             text = "${selectedIds.size} selected",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     navigationIcon = {
@@ -239,7 +243,9 @@ fun TrashScreen(
                         Text(
                             text = "Trash (${allEntries.size})",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     navigationIcon = {
@@ -252,56 +258,135 @@ fun TrashScreen(
                     },
                     actions = {
                         if (entries.isNotEmpty()) {
-                            // View Mode Toggle Button
-                            IconButton(onClick = { viewModel.toggleViewMode() }) {
-                                Icon(
-                                    imageVector = if (viewMode == TrashViewMode.LIST) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
-                                    contentDescription = "Toggle View Mode"
-                                )
-                            }
-
-                            // Sort By Button
-                            Box {
-                                IconButton(onClick = { showSortMenu = true }) {
+                            val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+                            if (isWideScreen) {
+                                // View Mode Toggle Button
+                                IconButton(onClick = { viewModel.toggleViewMode() }) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Sort,
-                                        contentDescription = "Sort By"
+                                        imageVector = if (viewMode == TrashViewMode.LIST) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
+                                        contentDescription = "Toggle View Mode"
                                     )
                                 }
-                                DropdownMenu(
-                                    expanded = showSortMenu,
-                                    onDismissRequest = { showSortMenu = false }
+
+                                // Sort By Button
+                                Box {
+                                    IconButton(onClick = { showSortMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                                            contentDescription = "Sort By"
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSortMenu,
+                                        onDismissRequest = { showSortMenu = false }
+                                    ) {
+                                        TrashSortBy.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = option.displayName,
+                                                        fontWeight = if (sortBy == option) FontWeight.Bold else FontWeight.Normal,
+                                                        color = if (sortBy == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                },
+                                                onClick = {
+                                                    viewModel.updateSortBy(option)
+                                                    showSortMenu = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Empty Trash Button
+                                TextButton(
+                                    onClick = { showEmptyTrashDialog = true },
+                                    enabled = !isOperating
                                 ) {
-                                    TrashSortBy.entries.forEach { option ->
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteSweep,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Empty",
+                                        color = MaterialTheme.colorScheme.error,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            } else {
+                                // Phone mode: keep Empty action compact & secondary controls inside overflow menu
+                                IconButton(
+                                    onClick = { showEmptyTrashDialog = true },
+                                    enabled = !isOperating
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteSweep,
+                                        contentDescription = "Empty Trash",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                Box {
+                                    IconButton(onClick = { showStandardOverflowMenu = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "More Options")
+                                    }
+                                    DropdownMenu(
+                                        expanded = showStandardOverflowMenu,
+                                        onDismissRequest = { showStandardOverflowMenu = false }
+                                    ) {
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = option.displayName,
-                                                    fontWeight = if (sortBy == option) FontWeight.Bold else FontWeight.Normal,
-                                                    color = if (sortBy == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                    if (viewMode == TrashViewMode.LIST) "Grid View" else "List View"
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (viewMode == TrashViewMode.LIST) Icons.Default.GridView else Icons.AutoMirrored.Filled.ViewList,
+                                                    contentDescription = null
                                                 )
                                             },
                                             onClick = {
-                                                viewModel.updateSortBy(option)
-                                                showSortMenu = false
+                                                showStandardOverflowMenu = false
+                                                viewModel.toggleViewMode()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Sort By…") },
+                                            leadingIcon = {
+                                                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                showStandardOverflowMenu = false
+                                                showSortMenu = true
                                             }
                                         )
                                     }
+                                    DropdownMenu(
+                                        expanded = showSortMenu,
+                                        onDismissRequest = { showSortMenu = false }
+                                    ) {
+                                        TrashSortBy.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = option.displayName,
+                                                        fontWeight = if (sortBy == option) FontWeight.Bold else FontWeight.Normal,
+                                                        color = if (sortBy == option) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                },
+                                                onClick = {
+                                                    viewModel.updateSortBy(option)
+                                                    showSortMenu = false
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
-                            }
-
-                            // Empty Trash Button
-                            TextButton(
-                                onClick = { showEmptyTrashDialog = true },
-                                enabled = !isOperating
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DeleteSweep,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Empty")
                             }
                         }
                     },

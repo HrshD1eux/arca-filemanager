@@ -155,12 +155,16 @@ fun ArcaDropScreen(
                         Text(
                             text = stringResource(R.string.drop_title),
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (state.isRunning) stringResource(R.string.drop_subtitle_active) else stringResource(R.string.drop_subtitle_inactive),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (state.isRunning) VaultEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (state.isRunning) VaultEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -596,10 +600,18 @@ fun ArcaDropScreen(
                                 Text(
                                     text = stringResource(R.string.drop_received_on_phone),
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 TextButton(onClick = { onNavigateToDirectory(state.receiveDirectoryPath) }) {
-                                    Text(stringResource(R.string.drop_open_folder))
+                                    Text(
+                                        text = stringResource(R.string.drop_open_folder),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
 
@@ -662,6 +674,9 @@ fun ArcaDropScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -675,12 +690,16 @@ fun ArcaDropScreen(
                                     Text(
                                         text = stringResource(R.string.drop_transfer_log_title),
                                         style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "Retention: ${state.historyRetention.displayName}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -1127,8 +1146,12 @@ private fun ArcaDropReceivingCard(
                     text = "${FileFormatter.formatFileSize(receiving.bytesReceived)} / ${FileFormatter.formatFileSize(receiving.totalBytes)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1136,14 +1159,18 @@ private fun ArcaDropReceivingCard(
                     Text(
                         text = "${FileFormatter.formatFileSize(receiving.bytesRemaining)} left",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     if (receiving.speedBytesPerSec > 0) {
                         Text(
                             text = "• ${FileFormatter.formatFileSize(receiving.speedBytesPerSec)}/s",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

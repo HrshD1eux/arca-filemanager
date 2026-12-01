@@ -254,6 +254,8 @@ fun StorageNodeCompactItem(
                     text = FileFormatter.formatFileSize(node.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }

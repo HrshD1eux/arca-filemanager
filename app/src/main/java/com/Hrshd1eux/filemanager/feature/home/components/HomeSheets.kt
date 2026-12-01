@@ -89,7 +89,10 @@ fun FavoritesSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = null,
@@ -100,10 +103,13 @@ fun FavoritesSheet(
                     Text(
                         text = stringResource(R.string.favorites_title_with_count, favorites.size),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.action_close))
                 }
@@ -235,7 +241,10 @@ fun RecentsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Default.DeleteSweep,
                         contentDescription = null,
@@ -246,10 +255,13 @@ fun RecentsSheet(
                     Text(
                         text = stringResource(R.string.recent_title_with_count, recents.size),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (recents.isNotEmpty()) {
                         IconButton(onClick = { isGridView = !isGridView }) {
@@ -260,7 +272,12 @@ fun RecentsSheet(
                             )
                         }
                         TextButton(onClick = onClearAll) {
-                            Text(stringResource(R.string.button_clear_all), color = MaterialTheme.colorScheme.error)
+                            Text(
+                                text = stringResource(R.string.button_clear_all),
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                     IconButton(onClick = onDismiss) {

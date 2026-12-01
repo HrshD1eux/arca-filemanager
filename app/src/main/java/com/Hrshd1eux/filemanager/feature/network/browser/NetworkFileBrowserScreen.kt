@@ -75,7 +75,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -88,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -204,7 +204,9 @@ fun NetworkFileBrowserScreen(
                         Text(
                             text = "${selectedNodeIds.size} selected",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     navigationIcon = {
@@ -353,7 +355,8 @@ fun NetworkFileBrowserScreen(
                                             text = if (isFtp) "${config.host} • ⚠ Plaintext" else "${config.host} • ${config.protocol.name}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isFtp) Color(0xFFBF360C) else VaultEmerald,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -380,31 +383,35 @@ fun NetworkFileBrowserScreen(
                     },
                     actions = {
                         if (!isSearching) {
+                            val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+
                             // Search / Filter
                             IconButton(onClick = { viewModel.toggleSearch() }) {
                                 Icon(Icons.Default.Search, contentDescription = "Filter")
                             }
 
-                            // View Mode Cycle (List -> Compact -> Grid)
-                            IconButton(onClick = { viewModel.cycleViewMode() }) {
-                                Icon(
-                                    imageVector = when (viewMode) {
-                                        ViewMode.LIST -> Icons.AutoMirrored.Filled.ViewList
-                                        ViewMode.COMPACT -> Icons.Default.DensityMedium
-                                        ViewMode.GRID -> Icons.Default.GridView
-                                    },
-                                    contentDescription = "View Mode"
-                                )
-                            }
+                            if (isWideScreen) {
+                                // View Mode Cycle (List -> Compact -> Grid)
+                                IconButton(onClick = { viewModel.cycleViewMode() }) {
+                                    Icon(
+                                        imageVector = when (viewMode) {
+                                            ViewMode.LIST -> Icons.AutoMirrored.Filled.ViewList
+                                            ViewMode.COMPACT -> Icons.Default.DensityMedium
+                                            ViewMode.GRID -> Icons.Default.GridView
+                                        },
+                                        contentDescription = "View Mode"
+                                    )
+                                }
 
-                            // Sort Order
-                            IconButton(onClick = { showSortBottomSheet = true }) {
-                                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
-                            }
+                                // Sort Order
+                                IconButton(onClick = { showSortBottomSheet = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+                                }
 
-                            // Refresh
-                            IconButton(onClick = { viewModel.refresh() }) {
-                                Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                                // Refresh
+                                IconButton(onClick = { viewModel.refresh() }) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                                }
                             }
 
                             // Overflow Menu
@@ -416,6 +423,37 @@ fun NetworkFileBrowserScreen(
                                     expanded = showMenu,
                                     onDismissRequest = { showMenu = false }
                                 ) {
+                                    if (!isWideScreen) {
+                                        val viewIcon = when (viewMode) {
+                                            ViewMode.LIST -> Icons.AutoMirrored.Filled.ViewList
+                                            ViewMode.COMPACT -> Icons.Default.DensityMedium
+                                            ViewMode.GRID -> Icons.Default.GridView
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("View: ${viewMode.displayName}") },
+                                            leadingIcon = { Icon(viewIcon, contentDescription = null) },
+                                            onClick = {
+                                                showMenu = false
+                                                viewModel.cycleViewMode()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Sort") },
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
+                                            onClick = {
+                                                showMenu = false
+                                                showSortBottomSheet = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Refresh") },
+                                            leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                            onClick = {
+                                                showMenu = false
+                                                viewModel.refresh()
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("New Folder") },
                                         leadingIcon = {
@@ -486,14 +524,19 @@ fun NetworkFileBrowserScreen(
                             Text(
                                 text = "${selectedNodeIds.size} selected",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+
+                            Spacer(modifier = Modifier.width(8.dp))
 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TextButton(onClick = { viewModel.stageNodesForCopy(selectedItems) }) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copy")
+                                    Text("Copy", maxLines = 1, softWrap = false)
                                 }
 
                                 Button(
@@ -502,7 +545,7 @@ fun NetworkFileBrowserScreen(
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Download")
+                                    Text("Download", maxLines = 1, softWrap = false)
                                 }
                             }
                         }

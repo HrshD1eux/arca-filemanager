@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.Hrshd1eux.filemanager.R
 import com.Hrshd1eux.filemanager.core.designsystem.TwoToneIconBadge
@@ -76,7 +77,10 @@ fun HomeStorageCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     TwoToneIconBadge(
                         icon = Icons.Default.Storage,
                         tint = MaterialTheme.colorScheme.primary,
@@ -89,11 +93,14 @@ fun HomeStorageCard(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 if (breakdown.totalBytes > 0) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     val percent = (breakdown.usedPercentage * 100).toInt()
                     Surface(
                         onClick = onStorageAnalyzerClick ?: onCardClick,
@@ -106,6 +113,8 @@ fun HomeStorageCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
@@ -177,10 +186,14 @@ fun HomeStorageCard(
                         Text(
                             text = stringResource(R.string.home_free_space, freeFormatted),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
 
                         if (onStorageAnalyzerClick != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
                             Surface(
                                 onClick = onStorageAnalyzerClick,
                                 shape = RoundedCornerShape(6.dp),
@@ -192,6 +205,8 @@ fun HomeStorageCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }

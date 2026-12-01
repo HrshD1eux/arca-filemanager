@@ -87,7 +87,10 @@ fun OperationsQueueSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Default.Sync,
                         contentDescription = null,
@@ -98,13 +101,21 @@ fun OperationsQueueSheet(
                     Text(
                         text = "Operations",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 if (hasPending) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     TextButton(onClick = onCancelAll) {
-                        Text("Cancel All", color = MaterialTheme.colorScheme.error)
+                        Text(
+                            text = "Cancel All",
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -157,10 +168,18 @@ fun OperationsQueueSheet(
                                 text = "Recent History",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
                             TextButton(onClick = onClearCompleted) {
-                                Text("Clear History")
+                                Text(
+                                    text = "Clear History",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -286,16 +305,20 @@ private fun ActiveOperationCard(
                 Text(
                     text = detailText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
 
                 if (progress.currentFileName.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = progress.currentFileName,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }

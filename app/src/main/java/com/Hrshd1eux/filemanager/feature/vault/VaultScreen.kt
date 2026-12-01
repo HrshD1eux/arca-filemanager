@@ -81,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.Hrshd1eux.filemanager.core.designsystem.SelectionHaptics
@@ -150,6 +151,7 @@ fun VaultScreen(
     var showBatchExportPicker by remember { mutableStateOf(false) }
     var previewEntry by remember { mutableStateOf<VaultFileEntry?>(null) }
     var showSelectionOverflowMenu by remember { mutableStateOf(false) }
+    var showStandardOverflowMenu by remember { mutableStateOf(false) }
     var showBatchPropertiesDialog by remember { mutableStateOf(false) }
 
     val isUnlocked = uiState is VaultUiState.Unlocked
@@ -233,7 +235,9 @@ fun VaultScreen(
                         Text(
                             text = "${unlockedState.selectedIds.size} selected",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     navigationIcon = {
@@ -363,7 +367,9 @@ fun VaultScreen(
                             Text(
                                 text = "Private Vault",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     },
@@ -383,6 +389,7 @@ fun VaultScreen(
                     },
                     actions = {
                         if (isUnlocked) {
+                            val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
                             IconButton(onClick = { viewModel.toggleSearch(true) }) {
                                 Icon(
                                     imageVector = Icons.Default.Search,
@@ -390,26 +397,73 @@ fun VaultScreen(
                                     tint = VaultEmerald
                                 )
                             }
-                            IconButton(onClick = { showCreateFolderDialog = true }) {
-                                Icon(
-                                    imageVector = Icons.Default.CreateNewFolder,
-                                    contentDescription = "New Folder",
-                                    tint = VaultEmerald
-                                )
-                            }
-                            IconButton(onClick = { showLockSettingsDialog = true }) {
-                                Icon(
-                                    imageVector = Icons.Default.Settings,
-                                    contentDescription = "Vault Settings",
-                                    tint = VaultEmerald
-                                )
-                            }
-                            IconButton(onClick = { viewModel.lockVault() }) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = "Lock Vault",
-                                    tint = VaultEmerald
-                                )
+                            if (isWideScreen) {
+                                IconButton(onClick = { showCreateFolderDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Default.CreateNewFolder,
+                                        contentDescription = "New Folder",
+                                        tint = VaultEmerald
+                                    )
+                                }
+                                IconButton(onClick = { showLockSettingsDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = "Vault Settings",
+                                        tint = VaultEmerald
+                                    )
+                                }
+                                IconButton(onClick = { viewModel.lockVault() }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = "Lock Vault",
+                                        tint = VaultEmerald
+                                    )
+                                }
+                            } else {
+                                Box {
+                                    IconButton(onClick = { showStandardOverflowMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Default.MoreVert,
+                                            contentDescription = "More Options",
+                                            tint = VaultEmerald
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showStandardOverflowMenu,
+                                        onDismissRequest = { showStandardOverflowMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("New Folder") },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = VaultEmerald)
+                                            },
+                                            onClick = {
+                                                showStandardOverflowMenu = false
+                                                showCreateFolderDialog = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Vault Settings") },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.Settings, contentDescription = null, tint = VaultEmerald)
+                                            },
+                                            onClick = {
+                                                showStandardOverflowMenu = false
+                                                showLockSettingsDialog = true
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Lock Vault") },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.Lock, contentDescription = null, tint = VaultEmerald)
+                                            },
+                                            onClick = {
+                                                showStandardOverflowMenu = false
+                                                viewModel.lockVault()
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     },
