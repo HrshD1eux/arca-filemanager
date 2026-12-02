@@ -39,6 +39,77 @@ body {
   padding: 0 24px;
 }
 
+/* Top Announcement Bar (Keep Android Open) */
+.kao-banner {
+  background: #0F172A;
+  color: #F8FAFC;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.kao-banner-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 8px 42px 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  position: relative;
+}
+
+.kao-banner-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: #F8FAFC;
+  text-decoration: none;
+  text-align: center;
+}
+
+.kao-banner-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #F59E0B;
+  flex-shrink: 0;
+}
+
+.kao-banner-cta {
+  color: #93C5FD;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.kao-banner-link:hover .kao-banner-cta {
+  color: #DBEAFE;
+}
+
+.kao-banner-close {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #94A3B8;
+  font-size: 1.15rem;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.kao-banner-close:hover {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.1);
+}
+
 /* Header & Nav */
 header {
   background: var(--bg-primary);
