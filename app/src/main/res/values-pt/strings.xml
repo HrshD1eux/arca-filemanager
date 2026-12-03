@@ -692,5 +692,14 @@
     <string name="sort_dialog_title">Ordenar por</string>
     <string name="language_system_default">Padrão do sistema</string>
     <string name="language_system_default_desc">Seguir o idioma do sistema</string>
-    <string name="theme_mode_dynamic">Dynamic</string>`n</resources>
+    <string name="theme_mode_dynamic">Dynamic</string>
+    <string name="picker_app_label">ARCA</string>
+    <string name="picker_title_single">Selecionar ficheiro</string>
+    <string name="picker_title_multiple">Selecionar ficheiros</string>
+    <string name="picker_action_select_count">Selecionar (%1$d)</string>
+    <string name="picker_tab_browse">Explorar</string>
+    <string name="picker_filter_all">Todos os ficheiros</string>
+    <string name="picker_show_all_types">Mostrar tudo</string>
+    <string name="picker_empty_folder">Nenhum ficheiro correspondente aqui</string>
+</resources>
 

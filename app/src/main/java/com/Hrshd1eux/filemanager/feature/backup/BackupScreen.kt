@@ -59,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.res.stringResource
 import com.Hrshd1eux.filemanager.R
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -633,7 +634,8 @@ private fun ProfileEditDialog(
                     }
                     Switch(
                         checked = verifyIntegrity,
-                        onCheckedChange = { verifyIntegrity = it }
+                        onCheckedChange = { verifyIntegrity = it },
+                        colors = ArcaSwitchDefaults.colors()
                     )
                 }
 

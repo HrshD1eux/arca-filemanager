@@ -692,5 +692,14 @@
     <string name="sort_dialog_title">এর মাধ্যমে সাজান</string>
     <string name="language_system_default">সিস্টেম ডিফল্ট</string>
     <string name="language_system_default_desc">সিস্টেমের ভাষা অনুসরণ করুন</string>
-    <string name="theme_mode_dynamic">Dynamic</string>`n</resources>
+    <string name="theme_mode_dynamic">Dynamic</string>
+    <string name="picker_app_label">ARCA</string>
+    <string name="picker_title_single">ফাইল নির্বাচন করুন</string>
+    <string name="picker_title_multiple">ফাইলসমূহ নির্বাচন করুন</string>
+    <string name="picker_action_select_count">নির্বাচন করুন (%1$d)</string>
+    <string name="picker_tab_browse">ব্রাউজ করুন</string>
+    <string name="picker_filter_all">সব ফাইল</string>
+    <string name="picker_show_all_types">সব দেখান</string>
+    <string name="picker_empty_folder">এখানে কোনো মিল থাকা ফাইল নেই</string>
+</resources>
 

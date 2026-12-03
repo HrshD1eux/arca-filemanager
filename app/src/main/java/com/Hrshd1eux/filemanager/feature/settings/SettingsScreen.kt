@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
 import com.Hrshd1eux.filemanager.BuildConfig
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import com.Hrshd1eux.filemanager.core.drop.model.DropHistoryRetention
 import com.Hrshd1eux.filemanager.core.update.ui.AppUpdateDialog
 import com.Hrshd1eux.filemanager.core.version.rememberAppVersionInfo
@@ -58,7 +59,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -383,7 +383,7 @@ fun SettingsScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(48.dp))
             }
         }
     }
@@ -640,10 +640,7 @@ private fun SettingsToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.primary,
-                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
-            )
+            colors = ArcaSwitchDefaults.colors()
         )
     }
 }

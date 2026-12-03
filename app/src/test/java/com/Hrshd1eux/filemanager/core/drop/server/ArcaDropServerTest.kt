@@ -14,6 +14,9 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.Socket
+import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
 
 class ArcaDropServerTest {
@@ -253,6 +256,127 @@ class ArcaDropServerTest {
         // Last event should be null to indicate idle
         val lastEvent = receivingProgressEvents.last()
         assertEquals(null, lastEvent)
+    }
+
+    @Test
+    fun chunkedParallelUpload_assemblesOutOfOrderChunks_andCleansIncomplete() {
+        val totalBytes = 600_000
+        val payload = ByteArray(totalBytes) { i -> ((i * 31 + 7) and 0xFF).toByte() }
+        val expectedDigest = MessageDigest.getInstance("SHA-256").digest(payload)
+
+        // 1. Initialize chunked upload
+        val initResp = sendRawHttp(
+            "POST /api/upload/init?filename=../../parallel_movie.mp4&size=$totalBytes HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        assertEquals(200, initResp.statusCode)
+        val initJson = initResp.body.toString(Charsets.UTF_8)
+        val uploadId = Regex("\"uploadId\":\"([^\"]+)\"").find(initJson)?.groupValues?.get(1)
+        assertTrue(!uploadId.isNullOrBlank())
+
+        // 2. Upload 4 chunks concurrently out of order
+        val chunkBounds = listOf(
+            0 to 150_000,
+            150_000 to 300_000,
+            300_000 to 450_000,
+            450_000 to totalBytes
+        ).reversed()
+
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val futures = chunkBounds.map { (start, end) ->
+                pool.submit(Callable {
+                    val slice = payload.copyOfRange(start, end)
+                    sendRawHttp(
+                        header = "POST /api/upload/chunk?id=$uploadId&offset=$start HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${slice.size}\r\nConnection: close\r\n\r\n",
+                        body = slice
+                    )
+                })
+            }
+            for (f in futures) {
+                assertEquals(200, f.get().statusCode)
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        // 3. Complete chunked upload
+        val completeResp = sendRawHttp(
+            "POST /api/upload/complete?id=$uploadId HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        assertEquals(200, completeResp.statusCode)
+
+        val savedFile = File(receiveDir, "parallel_movie.mp4")
+        assertTrue(savedFile.exists())
+        assertEquals(totalBytes.toLong(), savedFile.length())
+        val actualDigest = MessageDigest.getInstance("SHA-256").digest(savedFile.readBytes())
+        assertArrayEquals(expectedDigest, actualDigest)
+
+        // 4. Incomplete chunked upload (gap in middle) must fail complete with 400 and delete temp file
+        val incompleteInit = sendRawHttp(
+            "POST /api/upload/init?filename=broken.bin&size=1000 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        val brokenId = Regex("\"uploadId\":\"([^\"]+)\"").find(incompleteInit.body.toString(Charsets.UTF_8))?.groupValues?.get(1)
+        val firstHalf = ByteArray(400) { 1 }
+        val chunkOne = sendRawHttp(
+            header = "POST /api/upload/chunk?id=$brokenId&offset=0 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${firstHalf.size}\r\nConnection: close\r\n\r\n",
+            body = firstHalf
+        )
+        assertEquals(200, chunkOne.statusCode)
+        val brokenComplete = sendRawHttp(
+            "POST /api/upload/complete?id=$brokenId HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        assertEquals(400, brokenComplete.statusCode)
+        assertFalse(File(receiveDir, "broken.bin").exists())
+        val danglingTempFiles = receiveDir.listFiles()?.filter { it.name.startsWith(".arca_drop_chunk_") } ?: emptyList()
+        assertTrue(danglingTempFiles.isEmpty())
+    }
+
+    @Test
+    fun httpKeepAlive_reusesSingleSocketForMultipleRequests() {
+        val f = File(shareDir, "ping.txt").apply { writeText("PONG!") }
+        sharedItems = listOf(
+            DropTransferItem("ping", "ping.txt", "ping.txt", "text/plain", f.length(), file = f)
+        )
+
+        Socket("127.0.0.1", server.effectivePort).use { socket ->
+            socket.soTimeout = 5000
+            val out = socket.getOutputStream()
+            val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+
+            // Request 1 (keep-alive)
+            out.write("GET /api/status HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            out.flush()
+            var status1 = input.readLine()
+            assertTrue(status1.contains("200 OK"))
+            var len1 = 0
+            while (true) {
+                val line = input.readLine()
+                if (line.isNullOrEmpty()) break
+                if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                    len1 = line.substringAfter(':').trim().toInt()
+                }
+            }
+            val body1 = CharArray(len1)
+            assertEquals(len1, input.read(body1, 0, len1))
+            assertTrue(String(body1).contains("\"running\":true"))
+
+            // Request 2 on SAME socket (Connection: close)
+            out.write("GET /file/ping HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            out.flush()
+            var status2 = input.readLine()
+            assertTrue(status2.contains("200 OK"))
+            var len2 = 0
+            while (true) {
+                val line = input.readLine()
+                if (line.isNullOrEmpty()) break
+                if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                    len2 = line.substringAfter(':').trim().toInt()
+                }
+            }
+            val body2 = CharArray(len2)
+            assertEquals(len2, input.read(body2, 0, len2))
+            assertEquals("PONG!", String(body2))
+        }
     }
 
     private data class RawHttpResponse(

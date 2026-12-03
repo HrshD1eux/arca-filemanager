@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import com.Hrshd1eux.filemanager.core.archive.security.ArchiveSecurityEvaluator
 import com.Hrshd1eux.filemanager.core.archive.security.PasswordStrength
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -670,7 +671,8 @@ fun CompressDialog(
                                 Switch(
                                     checked = isSolid && is7zSelected,
                                     onCheckedChange = { isSolid = it },
-                                    enabled = is7zSelected
+                                    enabled = is7zSelected,
+                                    colors = ArcaSwitchDefaults.colors()
                                 )
                             }
 
@@ -799,7 +801,8 @@ fun CompressDialog(
                                         isSolid = true
                                         dictionarySizeMb = 32
                                     }
-                                }
+                                },
+                                colors = ArcaSwitchDefaults.colors()
                             )
                         }
 
@@ -1024,7 +1027,8 @@ fun CompressDialog(
                                     }
                                     Switch(
                                         checked = encryptFileNames,
-                                        onCheckedChange = { encryptFileNames = it }
+                                        onCheckedChange = { encryptFileNames = it },
+                                        colors = ArcaSwitchDefaults.colors()
                                     )
                                 }
                             }

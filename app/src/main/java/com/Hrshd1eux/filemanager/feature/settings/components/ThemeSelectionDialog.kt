@@ -19,7 +19,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.Hrshd1eux.filemanager.R
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import com.Hrshd1eux.filemanager.core.settings.model.ThemeMode
 
 @Composable
@@ -116,10 +116,7 @@ fun ThemeSelectionDialog(
                         Switch(
                             checked = isDynamicColorEnabled,
                             onCheckedChange = onDynamicColorToggled,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.primary,
-                                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer
-                            )
+                            colors = ArcaSwitchDefaults.colors()
                         )
                     }
                 }

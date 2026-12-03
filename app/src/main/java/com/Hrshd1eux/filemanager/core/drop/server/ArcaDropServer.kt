@@ -11,7 +11,6 @@ import com.Hrshd1eux.filemanager.core.network.util.LocalLanNetworkUtil
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -26,23 +25,30 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
  * Zero-cloud embedded HTTP ServerSocket engine for ARCA Drop.
- * Streams files, folder ZIP trees, and browser uploads in bounded 64 KB buffers with
- * DNS-rebinding host validation and per-session 6-digit PIN authentication.
+ * Streams files, uncompressed folder ZIP trees, HTTP 206 Byte-Range slices,
+ * and parallel chunked browser uploads with 256 KB I/O buffers, 1 MB TCP socket windows,
+ * HTTP/1.1 keep-alive, DNS-rebinding host validation, and 6-digit PIN auth.
  */
 class ArcaDropServer(
     private val preferredPort: Int = DEFAULT_PORT,
@@ -66,8 +72,12 @@ class ArcaDropServer(
     companion object {
         const val DEFAULT_PORT = 8765
         const val IDLE_TIMEOUT_MS = 15 * 60 * 1000L
-        private const val BUFFER_SIZE = 65_536
+        const val DEFAULT_CHUNK_SIZE_BYTES = 4 * 1024 * 1024
+        private const val BUFFER_SIZE = 262_144
+        private const val SOCKET_BUFFER_BYTES = 1_048_576
         private const val SOCKET_TIMEOUT_MS = 60_000
+        private const val KEEP_ALIVE_TIMEOUT_MS = 15_000
+        private const val PROGRESS_THROTTLE_MS = 200L
         private const val MAX_HEADER_LINE_BYTES = 16_384
         private const val MAX_TEXT_BODY_BYTES = 262_144L
         private const val COOKIE_NAME = "arca_drop_pin"
@@ -97,6 +107,24 @@ class ArcaDropServer(
         }
     }
 
+    private class ChunkedUploadSession(
+        val id: String,
+        val cleanName: String,
+        val targetDir: File,
+        val tempFile: File,
+        val totalSize: Long,
+        val raf: RandomAccessFile,
+        val channel: FileChannel,
+        val startTimeMs: Long = System.currentTimeMillis()
+    ) {
+        val bytesReceived = AtomicLong(0L)
+        val completedRanges = ConcurrentHashMap<Long, Long>()
+        val pendingProgressDelta = AtomicLong(0L)
+        val lastReportMs = AtomicLong(0L)
+        val finalized = AtomicBoolean(false)
+        val aborted = AtomicBoolean(false)
+    }
+
     @Volatile
     var isRunning: Boolean = false
         private set
@@ -113,6 +141,7 @@ class ArcaDropServer(
     private var monitorScope: CoroutineScope? = null
     private val activeConnections = AtomicInteger(0)
     private val lastActivityMs = AtomicLong(System.currentTimeMillis())
+    private val chunkSessions = ConcurrentHashMap<String, ChunkedUploadSession>()
 
     @Synchronized
     fun start() {
@@ -121,11 +150,13 @@ class ArcaDropServer(
         val socket = try {
             ServerSocket().apply {
                 reuseAddress = true
+                runCatching { receiveBufferSize = SOCKET_BUFFER_BYTES }
                 bind(java.net.InetSocketAddress(preferredPort))
             }
         } catch (_: IOException) {
             ServerSocket().apply {
                 reuseAddress = true
+                runCatching { receiveBufferSize = SOCKET_BUFFER_BYTES }
                 bind(java.net.InetSocketAddress(0))
             }
         }
@@ -145,6 +176,11 @@ class ArcaDropServer(
             while (isRunning && !socket.isClosed) {
                 try {
                     val client = socket.accept()
+                    runCatching {
+                        client.tcpNoDelay = true
+                        client.sendBufferSize = SOCKET_BUFFER_BYTES
+                        client.receiveBufferSize = SOCKET_BUFFER_BYTES
+                    }
                     lastActivityMs.set(System.currentTimeMillis())
                     workerPool?.execute { handleClient(client) }
                 } catch (_: SocketException) {
@@ -169,6 +205,7 @@ class ArcaDropServer(
         serverSocket = null
         monitorScope?.cancel()
         monitorScope = null
+        cleanupAllChunkSessions()
         workerPool?.shutdownNow()
         workerPool = null
         acceptThread?.interrupt()
@@ -177,6 +214,17 @@ class ArcaDropServer(
         activeConnections.set(0)
         onActiveConnectionsChanged(0)
         onLog("ARCA Drop server stopped", false)
+    }
+
+    private fun cleanupAllChunkSessions() {
+        val sessions = chunkSessions.values.toList()
+        chunkSessions.clear()
+        for (session in sessions) {
+            session.aborted.set(true)
+            runCatching { session.channel.close() }
+            runCatching { session.raf.close() }
+            runCatching { session.tempFile.delete() }
+        }
     }
 
     private fun startMonitorLoop(scope: CoroutineScope) {
@@ -217,205 +265,288 @@ class ArcaDropServer(
             val input = BufferedInputStream(socket.getInputStream(), BUFFER_SIZE)
             val output = BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE)
 
-            val requestLine = readAsciiLine(input) ?: return
-            val parts = requestLine.split(' ')
-            if (parts.size < 2) {
-                sendSimpleResponse(output, 400, "Bad Request", "Malformed HTTP request")
-                return
-            }
+            var requestsHandled = 0
+            while (isRunning && !socket.isClosed) {
+                socket.soTimeout = if (requestsHandled == 0) SOCKET_TIMEOUT_MS else KEEP_ALIVE_TIMEOUT_MS
+                val requestLine = readAsciiLine(input) ?: break
+                if (requestLine.isBlank()) continue
+                requestsHandled++
 
-            val method = parts[0].uppercase()
-            val rawTarget = parts[1]
-            val headers = LinkedHashMap<String, String>()
-            while (true) {
-                val line = readAsciiLine(input) ?: break
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    val key = line.substring(0, colon).trim().lowercase()
-                    val value = line.substring(colon + 1).trim()
-                    headers[key] = value
+                socket.soTimeout = SOCKET_TIMEOUT_MS
+                val parts = requestLine.split(' ')
+                if (parts.size < 2) {
+                    sendSimpleResponse(output, 400, "Bad Request", "Malformed HTTP request")
+                    break
                 }
-            }
 
-            lastActivityMs.set(System.currentTimeMillis())
+                val method = parts[0].uppercase()
+                val rawTarget = parts[1]
+                val httpVersion = parts.getOrNull(2)?.uppercase() ?: "HTTP/1.1"
+                val headers = LinkedHashMap<String, String>()
+                while (true) {
+                    val line = readAsciiLine(input) ?: break
+                    if (line.isEmpty()) break
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        val key = line.substring(0, colon).trim().lowercase()
+                        val value = line.substring(colon + 1).trim()
+                        headers[key] = value
+                    }
+                }
 
-            // DNS Rebinding Guard
-            val hostHeader = headers["host"]
-            if (!isAllowedHostHeader(hostHeader)) {
-                sendSimpleResponse(output, 403, "Forbidden", "Host not permitted")
-                return
-            }
+                lastActivityMs.set(System.currentTimeMillis())
 
-            val qIdx = rawTarget.indexOf('?')
-            val rawPath = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
-            val path = if (rawPath.isEmpty()) "/" else rawPath
-            val queryParams = if (qIdx >= 0) parseQueryParams(rawTarget.substring(qIdx + 1)) else emptyMap()
+                val hostHeader = headers["host"]
+                if (!isAllowedHostHeader(hostHeader)) {
+                    sendSimpleResponse(output, 403, "Forbidden", "Host not permitted")
+                    break
+                }
 
-            // CORS preflight handling without wildcard origin
-            if (method == "OPTIONS") {
-                handleCorsPreflight(headers["origin"], output)
-                return
-            }
+                val qIdx = rawTarget.indexOf('?')
+                val rawPath = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
+                val path = if (rawPath.isEmpty()) "/" else rawPath
+                val queryParams = if (qIdx >= 0) parseQueryParams(rawTarget.substring(qIdx + 1)) else emptyMap()
 
-            // Open favicon & logo routes so browser tab and login screen always display ARCA's original logo
-            if (method == "GET" && (path == "/arca-logo.png" || path == "/favicon.png" || path == "/favicon.ico" || path == "/favicon.svg")) {
-                val pngBytes = ArcaDropHtmlPortal.ARCA_LOGO_PNG_BYTES
-                if (path != "/favicon.svg" && pngBytes != null) {
-                    sendBytes(
-                        output = output,
-                        statusCode = 200,
-                        statusText = "OK",
-                        contentType = "image/png",
-                        body = pngBytes,
-                        extraHeaders = listOf("Cache-Control: public, max-age=3600")
-                    )
+                val clientConnection = headers["connection"]?.lowercase()
+                val keepAlive = httpVersion == "HTTP/1.1" && clientConnection != "close"
+
+                if (method == "OPTIONS") {
+                    handleCorsPreflight(headers["origin"], output, keepAlive)
+                    if (!keepAlive) break
+                    continue
+                }
+
+                if (method == "GET" && (path == "/arca-logo.png" || path == "/favicon.png" || path == "/favicon.ico" || path == "/favicon.svg")) {
+                    val pngBytes = ArcaDropHtmlPortal.ARCA_LOGO_PNG_BYTES
+                    if (path != "/favicon.svg" && pngBytes != null) {
+                        sendBytes(
+                            output = output,
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "image/png",
+                            body = pngBytes,
+                            extraHeaders = listOf("Cache-Control: public, max-age=3600"),
+                            keepAlive = keepAlive
+                        )
+                    } else {
+                        sendBytes(
+                            output = output,
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "image/svg+xml; charset=utf-8",
+                            body = ArcaDropHtmlPortal.ARCA_FAVICON_BYTES,
+                            extraHeaders = listOf("Cache-Control: public, max-age=3600"),
+                            keepAlive = keepAlive
+                        )
+                    }
+                    if (!keepAlive) break
+                    continue
+                }
+
+                val suppliedPin = extractPin(queryParams, headers)
+                val isAuthenticated = suppliedPin != null && constantTimeEquals(suppliedPin, sessionPin)
+
+                if (!isAuthenticated) {
+                    if (method == "GET" && (path == "/" || path == "/index.html")) {
+                        val wrongPinAttempted = queryParams.containsKey("pin")
+                        val html = ArcaDropHtmlPortal.renderPinGateHtml(
+                            errorMessage = if (wrongPinAttempted) "Incorrect PIN. Check the 6-digit code in ARCA." else null
+                        )
+                        sendBytes(
+                            output = output,
+                            statusCode = if (wrongPinAttempted) 401 else 200,
+                            statusText = if (wrongPinAttempted) "Unauthorized" else "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = html.toByteArray(Charsets.UTF_8),
+                            keepAlive = false
+                        )
+                    } else {
+                        sendSimpleResponse(output, 401, "Unauthorized", "Valid 6-digit PIN required")
+                    }
+                    break
+                }
+
+                val setCookieHeader = if (queryParams["pin"] == sessionPin) {
+                    listOf("Set-Cookie: $COOKIE_NAME=$sessionPin; HttpOnly; SameSite=Strict; Path=/")
                 } else {
-                    sendBytes(
-                        output = output,
-                        statusCode = 200,
-                        statusText = "OK",
-                        contentType = "image/svg+xml; charset=utf-8",
-                        body = ArcaDropHtmlPortal.ARCA_FAVICON_BYTES,
-                        extraHeaders = listOf("Cache-Control: public, max-age=3600")
-                    )
-                }
-                return
-            }
-
-            val suppliedPin = extractPin(queryParams, headers)
-            val isAuthenticated = suppliedPin != null && constantTimeEquals(suppliedPin, sessionPin)
-
-            if (!isAuthenticated) {
-                if (method == "GET" && (path == "/" || path == "/index.html")) {
-                    val wrongPinAttempted = queryParams.containsKey("pin")
-                    val html = ArcaDropHtmlPortal.renderPinGateHtml(
-                        errorMessage = if (wrongPinAttempted) "Incorrect PIN. Check the 6-digit code in ARCA." else null
-                    )
-                    sendBytes(
-                        output = output,
-                        statusCode = if (wrongPinAttempted) 401 else 200,
-                        statusText = if (wrongPinAttempted) "Unauthorized" else "OK",
-                        contentType = "text/html; charset=utf-8",
-                        body = html.toByteArray(Charsets.UTF_8)
-                    )
-                } else {
-                    sendSimpleResponse(output, 401, "Unauthorized", "Valid 6-digit PIN required")
-                }
-                return
-            }
-
-            // Set HttpOnly SameSite=Strict cookie when authenticated via query param/header on landing page
-            val setCookieHeader = if (queryParams["pin"] == sessionPin) {
-                listOf("Set-Cookie: $COOKIE_NAME=$sessionPin; HttpOnly; SameSite=Strict; Path=/")
-            } else {
-                emptyList()
-            }
-
-            when {
-                method == "GET" && (path == "/" || path == "/index.html") -> {
-                    val items = itemsProvider()
-                    val folderName = receiveDirectoryProvider().name.ifEmpty { "ARCA Drop" }
-                    val html = ArcaDropHtmlPortal.renderPortalHtml(
-                        items = items,
-                        sharedText = sharedTextProvider(),
-                        receiveFolderName = folderName,
-                        pinToken = sessionPin
-                    )
-                    sendBytes(
-                        output = output,
-                        statusCode = 200,
-                        statusText = "OK",
-                        contentType = "text/html; charset=utf-8",
-                        body = html.toByteArray(Charsets.UTF_8),
-                        extraHeaders = setCookieHeader
-                    )
+                    emptyList()
                 }
 
-                method == "GET" && path == "/api/status" -> {
-                    val items = itemsProvider()
-                    val json = """{"running":true,"itemCount":${items.size}}"""
-                    sendBytes(
-                        output = output,
-                        statusCode = 200,
-                        statusText = "OK",
-                        contentType = "application/json; charset=utf-8",
-                        body = json.toByteArray(Charsets.UTF_8)
-                    )
-                }
+                var canContinueSocket = keepAlive
+                when {
+                    method == "GET" && (path == "/" || path == "/index.html") -> {
+                        val items = itemsProvider()
+                        val folderName = receiveDirectoryProvider().name.ifEmpty { "ARCA Drop" }
+                        val html = ArcaDropHtmlPortal.renderPortalHtml(
+                            items = items,
+                            sharedText = sharedTextProvider(),
+                            receiveFolderName = folderName,
+                            pinToken = sessionPin
+                        )
+                        sendBytes(
+                            output = output,
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "text/html; charset=utf-8",
+                            body = html.toByteArray(Charsets.UTF_8),
+                            extraHeaders = setCookieHeader,
+                            keepAlive = keepAlive
+                        )
+                    }
 
-                method == "GET" && path == "/api/items" -> {
-                    val items = itemsProvider()
-                    val totalSize = items.sumOf { it.size }
-                    val sharedText = sharedTextProvider()
-                    val json = buildString {
-                        append("{\"items\":[")
-                        items.forEachIndexed { idx, item ->
-                            if (idx > 0) append(',')
-                            append('{')
-                            append("\"id\":\"").append(ArcaDropHtmlPortal.escapeJson(item.id)).append("\",")
-                            append("\"name\":\"").append(ArcaDropHtmlPortal.escapeJson(item.name)).append("\",")
-                            append("\"rel\":\"").append(ArcaDropHtmlPortal.escapeJson(item.relativePath)).append("\",")
-                            append("\"mime\":\"").append(ArcaDropHtmlPortal.escapeJson(item.mimeType)).append("\",")
-                            append("\"size\":").append(item.size).append(',')
-                            append("\"sizeText\":\"").append(ArcaDropHtmlPortal.escapeJson(FileFormatter.formatFileSize(item.size))).append('"')
+                    method == "GET" && path == "/api/status" -> {
+                        val items = itemsProvider()
+                        val json = """{"running":true,"itemCount":${items.size}}"""
+                        sendBytes(
+                            output = output,
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "application/json; charset=utf-8",
+                            body = json.toByteArray(Charsets.UTF_8),
+                            keepAlive = keepAlive
+                        )
+                    }
+
+                    method == "GET" && path == "/api/items" -> {
+                        val items = itemsProvider()
+                        val totalSize = items.sumOf { it.size }
+                        val sharedText = sharedTextProvider()
+                        val json = buildString {
+                            append("{\"items\":[")
+                            items.forEachIndexed { idx, item ->
+                                if (idx > 0) append(',')
+                                append('{')
+                                append("\"id\":\"").append(ArcaDropHtmlPortal.escapeJson(item.id)).append("\",")
+                                append("\"name\":\"").append(ArcaDropHtmlPortal.escapeJson(item.name)).append("\",")
+                                append("\"rel\":\"").append(ArcaDropHtmlPortal.escapeJson(item.relativePath)).append("\",")
+                                append("\"mime\":\"").append(ArcaDropHtmlPortal.escapeJson(item.mimeType)).append("\",")
+                                append("\"size\":").append(item.size).append(',')
+                                append("\"sizeText\":\"").append(ArcaDropHtmlPortal.escapeJson(FileFormatter.formatFileSize(item.size))).append('"')
+                                append('}')
+                            }
+                            append("],\"totalSizeBytes\":").append(totalSize)
+                            append(",\"totalSizeText\":\"").append(ArcaDropHtmlPortal.escapeJson(FileFormatter.formatFileSize(totalSize))).append('"')
+                            if (sharedText != null) {
+                                append(",\"sharedText\":\"").append(ArcaDropHtmlPortal.escapeJson(sharedText)).append('"')
+                            } else {
+                                append(",\"sharedText\":null")
+                            }
                             append('}')
                         }
-                        append("],\"totalSizeBytes\":").append(totalSize)
-                        append(",\"totalSizeText\":\"").append(ArcaDropHtmlPortal.escapeJson(FileFormatter.formatFileSize(totalSize))).append('"')
-                        if (sharedText != null) {
-                            append(",\"sharedText\":\"").append(ArcaDropHtmlPortal.escapeJson(sharedText)).append('"')
-                        } else {
-                            append(",\"sharedText\":null")
+                        sendBytes(
+                            output = output,
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "application/json; charset=utf-8",
+                            body = json.toByteArray(Charsets.UTF_8),
+                            keepAlive = keepAlive
+                        )
+                    }
+
+                    method == "GET" && path.startsWith("/file/") -> {
+                        val id = decodeUrlComponent(path.removePrefix("/file/"))
+                        val inline = queryParams["inline"] == "1"
+                        canContinueSocket = handleServeFile(id, inline, headers["range"], output, keepAlive)
+                    }
+
+                    method == "GET" && path.startsWith("/thumb/") -> {
+                        val id = decodeUrlComponent(path.removePrefix("/thumb/"))
+                        handleServeThumbnail(id, output, keepAlive)
+                    }
+
+                    method == "GET" && path == "/download-all" -> {
+                        handleDownloadAllZip(output)
+                        canContinueSocket = false
+                    }
+
+                    method == "POST" && path == "/api/upload/init" -> {
+                        val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
+                        if (contentLength > 0L) {
+                            skipFully(input, contentLength)
                         }
-                        append('}')
-                    }
-                    sendBytes(
-                        output = output,
-                        statusCode = 200,
-                        statusText = "OK",
-                        contentType = "application/json; charset=utf-8",
-                        body = json.toByteArray(Charsets.UTF_8)
-                    )
-                }
-
-                method == "GET" && path.startsWith("/file/") -> {
-                    val id = decodeUrlComponent(path.removePrefix("/file/"))
-                    val inline = queryParams["inline"] == "1"
-                    handleServeFile(id, inline, headers["range"], output)
-                }
-
-                method == "GET" && path.startsWith("/thumb/") -> {
-                    val id = decodeUrlComponent(path.removePrefix("/thumb/"))
-                    handleServeThumbnail(id, output)
-                }
-
-                method == "GET" && path == "/download-all" -> {
-                    handleDownloadAllZip(output)
-                }
-
-                method == "POST" && path == "/upload" -> {
-                    val contentLength = headers["content-length"]?.toLongOrNull()
-                    if (contentLength == null || contentLength < 0L) {
-                        sendSimpleResponse(output, 411, "Length Required", "Valid Content-Length required")
-                    } else {
                         val filename = queryParams["filename"]
-                        handleUpload(filename, contentLength, input, output)
+                        val fileSize = queryParams["size"]?.toLongOrNull()
+                        if (fileSize == null || fileSize < 0L) {
+                            sendSimpleResponse(output, 400, "Bad Request", "Valid file size required")
+                            canContinueSocket = false
+                        } else {
+                            handleChunkedUploadInit(filename, fileSize, output, keepAlive)
+                        }
+                    }
+
+                    method == "POST" && path == "/api/upload/chunk" -> {
+                        val contentLength = headers["content-length"]?.toLongOrNull()
+                        val uploadId = queryParams["id"]
+                        val offset = queryParams["offset"]?.toLongOrNull()
+                        if (contentLength == null || contentLength < 0L || uploadId.isNullOrBlank() || offset == null || offset < 0L) {
+                            sendSimpleResponse(output, 400, "Bad Request", "Valid uploadId, offset, and Content-Length required")
+                            canContinueSocket = false
+                        } else {
+                            canContinueSocket = handleChunkedUploadWrite(uploadId, offset, contentLength, input, output, keepAlive)
+                        }
+                    }
+
+                    method == "POST" && path == "/api/upload/complete" -> {
+                        val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
+                        if (contentLength > 0L) {
+                            skipFully(input, contentLength)
+                        }
+                        val uploadId = queryParams["id"]
+                        if (uploadId.isNullOrBlank()) {
+                            sendSimpleResponse(output, 400, "Bad Request", "Missing uploadId")
+                            canContinueSocket = false
+                        } else {
+                            handleChunkedUploadComplete(uploadId, output, keepAlive)
+                        }
+                    }
+
+                    method == "POST" && path == "/api/upload/abort" -> {
+                        val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
+                        if (contentLength > 0L) {
+                            skipFully(input, contentLength)
+                        }
+                        val uploadId = queryParams["id"]
+                        if (!uploadId.isNullOrBlank()) {
+                            handleChunkedUploadAbort(uploadId)
+                        }
+                        sendBytes(
+                            output = output,
+                            statusCode = 200,
+                            statusText = "OK",
+                            contentType = "application/json; charset=utf-8",
+                            body = """{"aborted":true}""".toByteArray(Charsets.UTF_8),
+                            keepAlive = keepAlive
+                        )
+                    }
+
+                    method == "POST" && path == "/upload" -> {
+                        val contentLength = headers["content-length"]?.toLongOrNull()
+                        if (contentLength == null || contentLength < 0L) {
+                            sendSimpleResponse(output, 411, "Length Required", "Valid Content-Length required")
+                            canContinueSocket = false
+                        } else {
+                            val filename = queryParams["filename"]
+                            canContinueSocket = handleUpload(filename, contentLength, input, output, keepAlive)
+                        }
+                    }
+
+                    method == "POST" && path == "/api/text" -> {
+                        val contentLength = headers["content-length"]?.toLongOrNull()
+                        if (contentLength == null || contentLength < 0L || contentLength > MAX_TEXT_BODY_BYTES) {
+                            sendSimpleResponse(output, 400, "Bad Request", "Invalid text payload length")
+                            canContinueSocket = false
+                        } else {
+                            canContinueSocket = handleReceiveText(contentLength, input, output, keepAlive)
+                        }
+                    }
+
+                    else -> {
+                        sendSimpleResponse(output, 404, "Not Found", "Endpoint not found")
+                        canContinueSocket = false
                     }
                 }
 
-                method == "POST" && path == "/api/text" -> {
-                    val contentLength = headers["content-length"]?.toLongOrNull()
-                    if (contentLength == null || contentLength < 0L || contentLength > MAX_TEXT_BODY_BYTES) {
-                        sendSimpleResponse(output, 400, "Bad Request", "Invalid text payload length")
-                    } else {
-                        handleReceiveText(contentLength, input, output)
-                    }
-                }
-
-                else -> {
-                    sendSimpleResponse(output, 404, "Not Found", "Endpoint not found")
-                }
+                if (!canContinueSocket) break
             }
         } catch (_: Exception) {
             // Connection closed or socket timeout
@@ -430,12 +561,13 @@ class ArcaDropServer(
         itemId: String,
         inlineRequested: Boolean,
         rangeHeader: String?,
-        output: BufferedOutputStream
-    ) {
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ): Boolean {
         val item = itemsProvider().firstOrNull { it.id == itemId }
         if (item == null) {
-            sendSimpleResponse(output, 404, "Not Found", "File not found")
-            return
+            sendSimpleResponse(output, 404, "Not Found", "File not found", keepAlive)
+            return keepAlive
         }
 
         val file = item.file
@@ -448,8 +580,8 @@ class ArcaDropServer(
             else -> -1L
         }
         if (totalSize < 0L) {
-            sendSimpleResponse(output, 404, "Not Found", "File unreadable")
-            return
+            sendSimpleResponse(output, 404, "Not Found", "File unreadable", keepAlive)
+            return keepAlive
         }
 
         var startByte = 0L
@@ -494,6 +626,7 @@ class ArcaDropServer(
         }
 
         val statusLine = if (isPartial) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
+        val connHeader = if (keepAlive) "keep-alive" else "close"
         val headersBuilder = StringBuilder()
             .append(statusLine).append("\r\n")
             .append("Content-Type: ").append(item.mimeType.ifBlank { "application/octet-stream" }).append("\r\n")
@@ -501,7 +634,10 @@ class ArcaDropServer(
             .append("Accept-Ranges: bytes\r\n")
             .append("Content-Disposition: ").append(disposition).append("\r\n")
             .append("X-Content-Type-Options: nosniff\r\n")
-            .append("Connection: close\r\n")
+            .append("Connection: ").append(connHeader).append("\r\n")
+        if (keepAlive) {
+            headersBuilder.append("Keep-Alive: timeout=15, max=200\r\n")
+        }
         if (isPartial) {
             headersBuilder.append("Content-Range: bytes ").append(startByte).append('-').append(endByte)
                 .append('/').append(totalSize).append("\r\n")
@@ -510,35 +646,88 @@ class ArcaDropServer(
 
         output.write(headersBuilder.toString().toByteArray(Charsets.US_ASCII))
 
-        val inputStream: InputStream? = when {
-            file != null && file.exists() -> FileInputStream(file)
-            uri != null && resolver != null -> resolver.openInputStream(uri)
-            else -> null
+        if (file != null && file.exists()) {
+            var pendingDelta = 0L
+            var lastProgressFlushMs = System.currentTimeMillis()
+            var copied = 0L
+            RandomAccessFile(file, "r").use { raf ->
+                val ch = raf.channel
+                val rawBuf = ByteArray(BUFFER_SIZE)
+                val bb = ByteBuffer.wrap(rawBuf)
+                var pos = startByte
+                var remaining = lengthToSend
+                while (remaining > 0L) {
+                    bb.clear()
+                    if (remaining < BUFFER_SIZE) {
+                        bb.limit(remaining.toInt())
+                    }
+                    val read = ch.read(bb, pos)
+                    if (read <= 0) break
+                    output.write(rawBuf, 0, read)
+                    pos += read
+                    remaining -= read
+                    copied += read
+                    pendingDelta += read
+                    val now = System.currentTimeMillis()
+                    lastActivityMs.set(now)
+                    if (now - lastProgressFlushMs >= PROGRESS_THROTTLE_MS) {
+                        lastProgressFlushMs = now
+                        onTransferProgress(pendingDelta, 0L)
+                        pendingDelta = 0L
+                    }
+                }
+            }
+            if (pendingDelta > 0L) {
+                onTransferProgress(pendingDelta, 0L)
+            }
+            output.flush()
+            if (copied > 0L && (!isPartial || startByte == 0L)) {
+                onLog("Sent ${item.name} (${FileFormatter.formatFileSize(copied)})", false)
+            }
+            return keepAlive && copied == lengthToSend
         }
 
+        val inputStream: InputStream? = if (uri != null && resolver != null) resolver.openInputStream(uri) else null
         if (inputStream == null) {
             output.flush()
-            return
+            return false
         }
 
+        var pendingDelta = 0L
+        var lastProgressFlushMs = System.currentTimeMillis()
+        var copied = 0L
         inputStream.use { rawIn ->
             skipFully(rawIn, startByte)
-            val copied = copyStreamWithLimit(rawIn, output, lengthToSend) { delta ->
-                lastActivityMs.set(System.currentTimeMillis())
-                onTransferProgress(delta, 0L)
+            copied = copyStreamWithLimit(rawIn, output, lengthToSend) { delta ->
+                pendingDelta += delta
+                val now = System.currentTimeMillis()
+                lastActivityMs.set(now)
+                if (now - lastProgressFlushMs >= PROGRESS_THROTTLE_MS) {
+                    lastProgressFlushMs = now
+                    onTransferProgress(pendingDelta, 0L)
+                    pendingDelta = 0L
+                }
+            }
+            if (pendingDelta > 0L) {
+                onTransferProgress(pendingDelta, 0L)
             }
             output.flush()
-            if (copied > 0L) {
-                onLog("Sent ${item.name} ($copied bytes)", false)
+            if (copied > 0L && (!isPartial || startByte == 0L)) {
+                onLog("Sent ${item.name} (${FileFormatter.formatFileSize(copied)})", false)
             }
         }
+        return keepAlive && copied == lengthToSend
     }
 
-    private fun handleServeThumbnail(itemId: String, output: BufferedOutputStream) {
+    private fun handleServeThumbnail(
+        itemId: String,
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ) {
         val item = itemsProvider().firstOrNull { it.id == itemId }
         val file = item?.file
         if (item == null || file == null || !file.exists() || !item.mimeType.startsWith("image/", ignoreCase = true)) {
-            sendSimpleResponse(output, 404, "Not Found", "Thumbnail unavailable")
+            sendSimpleResponse(output, 404, "Not Found", "Thumbnail unavailable", keepAlive)
             return
         }
 
@@ -562,7 +751,7 @@ class ArcaDropServer(
         }.getOrNull()
 
         if (jpegBytes == null || jpegBytes.isEmpty()) {
-            sendSimpleResponse(output, 404, "Not Found", "Thumbnail unavailable")
+            sendSimpleResponse(output, 404, "Not Found", "Thumbnail unavailable", keepAlive)
         } else {
             sendBytes(
                 output = output,
@@ -570,7 +759,8 @@ class ArcaDropServer(
                 statusText = "OK",
                 contentType = "image/jpeg",
                 body = jpegBytes,
-                extraHeaders = listOf("Cache-Control: private, max-age=300")
+                extraHeaders = listOf("Cache-Control: private, max-age=300"),
+                keepAlive = keepAlive
             )
         }
     }
@@ -594,7 +784,11 @@ class ArcaDropServer(
 
         val usedEntryNames = HashSet<String>()
         val buffer = ByteArray(BUFFER_SIZE)
+        var pendingDelta = 0L
+        var lastFlushMs = System.currentTimeMillis()
         ZipOutputStream(output).use { zos ->
+            // Store uncompressed for maximum LAN Wi-Fi saturation without CPU bottleneck
+            zos.setLevel(Deflater.NO_COMPRESSION)
             for (item in items) {
                 val rawEntry = sanitizeZipEntryPath(item.relativePath, item.name)
                 var uniqueEntry = rawEntry
@@ -622,8 +816,14 @@ class ArcaDropServer(
                             val read = input.read(buffer)
                             if (read <= 0) break
                             zos.write(buffer, 0, read)
-                            lastActivityMs.set(System.currentTimeMillis())
-                            onTransferProgress(read.toLong(), 0L)
+                            pendingDelta += read
+                            val now = System.currentTimeMillis()
+                            lastActivityMs.set(now)
+                            if (now - lastFlushMs >= PROGRESS_THROTTLE_MS) {
+                                lastFlushMs = now
+                                onTransferProgress(pendingDelta, 0L)
+                                pendingDelta = 0L
+                            }
                         }
                     }
                     zos.closeEntry()
@@ -631,20 +831,269 @@ class ArcaDropServer(
             }
             zos.finish()
         }
+        if (pendingDelta > 0L) {
+            onTransferProgress(pendingDelta, 0L)
+        }
         output.flush()
         onLog("Streamed ${items.size} file(s) as ZIP", false)
+    }
+
+    private fun handleChunkedUploadInit(
+        rawFilename: String?,
+        totalSize: Long,
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ) {
+        val targetDir = receiveDirectoryProvider()
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            sendSimpleResponse(output, 500, "Internal Server Error", "Cannot create destination folder", keepAlive)
+            return
+        }
+
+        val cleanName = sanitizeUploadFilename(rawFilename)
+        val tempFile = File(targetDir, ".arca_drop_chunk_${UUID.randomUUID()}")
+        var raf: RandomAccessFile? = null
+        try {
+            raf = RandomAccessFile(tempFile, "rw")
+            if (totalSize > 0L) {
+                raf.setLength(totalSize)
+            }
+            val sessionId = UUID.randomUUID().toString()
+            val session = ChunkedUploadSession(
+                id = sessionId,
+                cleanName = cleanName,
+                targetDir = targetDir,
+                tempFile = tempFile,
+                totalSize = totalSize,
+                raf = raf,
+                channel = raf.channel
+            )
+            chunkSessions[sessionId] = session
+
+            onReceivingProgress(
+                DropReceivingProgress(
+                    fileName = cleanName,
+                    bytesReceived = 0L,
+                    totalBytes = totalSize,
+                    speedBytesPerSec = 0L
+                )
+            )
+
+            val json = """{"uploadId":"$sessionId","chunkSize":$DEFAULT_CHUNK_SIZE_BYTES,"fileName":"${ArcaDropHtmlPortal.escapeJson(cleanName)}"}"""
+            sendBytes(
+                output = output,
+                statusCode = 200,
+                statusText = "OK",
+                contentType = "application/json; charset=utf-8",
+                body = json.toByteArray(Charsets.UTF_8),
+                keepAlive = keepAlive
+            )
+        } catch (e: Exception) {
+            runCatching { raf?.close() }
+            runCatching { tempFile.delete() }
+            onLog("Failed to initialize chunked upload for $cleanName: ${e.message ?: "I/O error"}", true)
+            sendSimpleResponse(output, 500, "Internal Server Error", "Insufficient storage or I/O error", keepAlive)
+        }
+    }
+
+    private fun handleChunkedUploadWrite(
+        uploadId: String,
+        offset: Long,
+        contentLength: Long,
+        input: BufferedInputStream,
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ): Boolean {
+        val session = chunkSessions[uploadId]
+        if (session == null || session.finalized.get() || session.aborted.get()) {
+            sendSimpleResponse(output, 404, "Not Found", "Upload session inactive")
+            return false
+        }
+        if (offset < 0L || contentLength < 0L || offset > session.totalSize || contentLength > (session.totalSize - offset)) {
+            sendSimpleResponse(output, 400, "Bad Request", "Chunk offset or length out of bounds")
+            return false
+        }
+
+        val buffer = ByteArray(BUFFER_SIZE)
+        var remaining = contentLength
+        var writePos = offset
+        var chunkRead = 0L
+
+        return try {
+            while (remaining > 0L) {
+                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                val read = input.read(buffer, 0, toRead)
+                if (read <= 0) break
+
+                val bb = ByteBuffer.wrap(buffer, 0, read)
+                while (bb.hasRemaining()) {
+                    val wrote = session.channel.write(bb, writePos)
+                    writePos += wrote
+                }
+
+                remaining -= read
+                chunkRead += read
+                val totalNow = session.bytesReceived.addAndGet(read.toLong())
+                val pendingDelta = session.pendingProgressDelta.addAndGet(read.toLong())
+                val now = System.currentTimeMillis()
+                lastActivityMs.set(now)
+
+                val prevReport = session.lastReportMs.get()
+                if (now - prevReport >= PROGRESS_THROTTLE_MS && session.lastReportMs.compareAndSet(prevReport, now)) {
+                    val flushed = session.pendingProgressDelta.getAndSet(0L)
+                    if (flushed > 0L) {
+                        onTransferProgress(0L, flushed)
+                    }
+                    val elapsedSec = (now - session.startTimeMs) / 1000.0
+                    val speed = if (elapsedSec > 0.05) (totalNow / elapsedSec).toLong() else 0L
+                    onReceivingProgress(
+                        DropReceivingProgress(
+                            fileName = session.cleanName,
+                            bytesReceived = totalNow.coerceAtMost(session.totalSize),
+                            totalBytes = session.totalSize,
+                            speedBytesPerSec = speed
+                        )
+                    )
+                }
+            }
+
+            if (chunkRead != contentLength) {
+                sendSimpleResponse(output, 400, "Bad Request", "Incomplete chunk stream")
+                false
+            } else {
+                session.completedRanges[offset] = contentLength
+                sendBytes(
+                    output = output,
+                    statusCode = 200,
+                    statusText = "OK",
+                    contentType = "application/json; charset=utf-8",
+                    body = """{"ok":true,"offset":$offset,"bytes":$chunkRead}""".toByteArray(Charsets.UTF_8),
+                    keepAlive = keepAlive
+                )
+                keepAlive
+            }
+        } catch (e: Exception) {
+            onLog("Chunk write error for ${session.cleanName}: ${e.message ?: "I/O error"}", true)
+            sendSimpleResponse(output, 500, "Internal Server Error", "Chunk write failed")
+            false
+        }
+    }
+
+    private fun handleChunkedUploadComplete(
+        uploadId: String,
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ) {
+        val session = chunkSessions[uploadId]
+        if (session == null || session.aborted.get()) {
+            sendSimpleResponse(output, 404, "Not Found", "Upload session not found", keepAlive)
+            return
+        }
+        if (!session.finalized.compareAndSet(false, true)) {
+            sendSimpleResponse(output, 409, "Conflict", "Upload already finalized", keepAlive)
+            return
+        }
+        chunkSessions.remove(uploadId)
+
+        try {
+            val remainingDelta = session.pendingProgressDelta.getAndSet(0L)
+            if (remainingDelta > 0L) {
+                onTransferProgress(0L, remainingDelta)
+            }
+
+            if (!hasContiguousCoverage(session.completedRanges, session.totalSize)) {
+                runCatching { session.channel.close() }
+                runCatching { session.raf.close() }
+                runCatching { session.tempFile.delete() }
+                onLog("Chunked upload incomplete or missing ranges for ${session.cleanName}", true)
+                sendSimpleResponse(output, 400, "Bad Request", "Incomplete file chunks", keepAlive)
+                return
+            }
+
+            val totalWritten = session.totalSize
+
+            session.channel.force(false)
+            session.channel.close()
+            session.raf.close()
+
+            val finalFile = resolveUniqueDestinationFile(session.targetDir, session.cleanName)
+            if (!session.tempFile.renameTo(finalFile)) {
+                session.tempFile.copyTo(finalFile, overwrite = true)
+                session.tempFile.delete()
+            }
+
+            if (context != null) {
+                runCatching {
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(finalFile.absolutePath),
+                        null,
+                        null
+                    )
+                }
+            }
+
+            onFileReceived(finalFile.name, finalFile.absolutePath, totalWritten)
+            onLog("Received ${finalFile.name} (${FileFormatter.formatFileSize(totalWritten)})", false)
+            sendBytes(
+                output = output,
+                statusCode = 200,
+                statusText = "OK",
+                contentType = "application/json; charset=utf-8",
+                body = """{"saved":true,"name":"${ArcaDropHtmlPortal.escapeJson(finalFile.name)}"}""".toByteArray(Charsets.UTF_8),
+                keepAlive = keepAlive
+            )
+        } catch (e: Exception) {
+            runCatching { session.channel.close() }
+            runCatching { session.raf.close() }
+            runCatching { session.tempFile.delete() }
+            onLog("Finalize error for ${session.cleanName}: ${e.message ?: "I/O error"}", true)
+            sendSimpleResponse(output, 500, "Internal Server Error", "Failed to save file", keepAlive)
+        } finally {
+            if (chunkSessions.isEmpty()) {
+                onReceivingProgress(null)
+            }
+        }
+    }
+
+    private fun hasContiguousCoverage(ranges: Map<Long, Long>, totalSize: Long): Boolean {
+        if (totalSize == 0L) return true
+        val sorted = ranges.entries.sortedBy { it.key }
+        var coveredUntil = 0L
+        for ((start, len) in sorted) {
+            if (len <= 0L) continue
+            if (start > coveredUntil) return false
+            val end = start + len
+            if (end > coveredUntil) {
+                coveredUntil = end
+            }
+            if (coveredUntil >= totalSize) return true
+        }
+        return coveredUntil >= totalSize
+    }
+
+    private fun handleChunkedUploadAbort(uploadId: String) {
+        val session = chunkSessions.remove(uploadId) ?: return
+        session.aborted.set(true)
+        runCatching { session.channel.close() }
+        runCatching { session.raf.close() }
+        runCatching { session.tempFile.delete() }
+        if (chunkSessions.isEmpty()) {
+            onReceivingProgress(null)
+        }
     }
 
     private fun handleUpload(
         rawFilename: String?,
         contentLength: Long,
         input: BufferedInputStream,
-        output: BufferedOutputStream
-    ) {
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ): Boolean {
         val targetDir = receiveDirectoryProvider()
         if (!targetDir.exists() && !targetDir.mkdirs()) {
             sendSimpleResponse(output, 500, "Internal Server Error", "Cannot create destination folder")
-            return
+            return false
         }
 
         val cleanName = sanitizeUploadFilename(rawFilename)
@@ -652,6 +1101,7 @@ class ArcaDropServer(
         val tempFile = File(targetDir, ".arca_drop_tmp_${UUID.randomUUID()}")
 
         var receivedBytes = 0L
+        var pendingProgressDelta = 0L
         val startTime = System.currentTimeMillis()
         var lastReportTime = 0L
 
@@ -666,18 +1116,22 @@ class ArcaDropServer(
             )
             FileOutputStream(tempFile).use { fos ->
                 receivedBytes = copyStreamWithLimit(input, fos, contentLength) { delta ->
-                    lastActivityMs.set(System.currentTimeMillis())
-                    onTransferProgress(0L, delta)
-                    val currentReceived = tempFile.length()
+                    receivedBytes += delta
+                    pendingProgressDelta += delta
                     val now = System.currentTimeMillis()
-                    if (now - lastReportTime >= 150L || currentReceived == contentLength) {
+                    lastActivityMs.set(now)
+                    if (now - lastReportTime >= PROGRESS_THROTTLE_MS || receivedBytes == contentLength) {
                         lastReportTime = now
+                        if (pendingProgressDelta > 0L) {
+                            onTransferProgress(0L, pendingProgressDelta)
+                            pendingProgressDelta = 0L
+                        }
                         val elapsedSec = (now - startTime) / 1000.0
-                        val speed = if (elapsedSec > 0.05) (currentReceived / elapsedSec).toLong() else 0L
+                        val speed = if (elapsedSec > 0.05) (receivedBytes / elapsedSec).toLong() else 0L
                         onReceivingProgress(
                             DropReceivingProgress(
                                 fileName = cleanName,
-                                bytesReceived = currentReceived,
+                                bytesReceived = receivedBytes,
                                 totalBytes = contentLength,
                                 speedBytesPerSec = speed
                             )
@@ -687,11 +1141,15 @@ class ArcaDropServer(
                 fos.fd.sync()
             }
 
+            if (pendingProgressDelta > 0L) {
+                onTransferProgress(0L, pendingProgressDelta)
+            }
+
             if (receivedBytes != contentLength) {
                 tempFile.delete()
                 onLog("Upload incomplete for $cleanName ($receivedBytes / $contentLength)", true)
                 sendSimpleResponse(output, 400, "Bad Request", "Incomplete upload stream")
-                return
+                return false
             }
 
             if (!tempFile.renameTo(finalFile)) {
@@ -717,22 +1175,28 @@ class ArcaDropServer(
                 statusCode = 200,
                 statusText = "OK",
                 contentType = "application/json; charset=utf-8",
-                body = """{"saved":true,"name":"${finalFile.name.replace("\"", "\\\"")}"}""".toByteArray(Charsets.UTF_8)
+                body = """{"saved":true,"name":"${ArcaDropHtmlPortal.escapeJson(finalFile.name)}"}""".toByteArray(Charsets.UTF_8),
+                keepAlive = keepAlive
             )
+            return keepAlive
         } catch (e: Exception) {
             tempFile.delete()
             onLog("Upload error for $cleanName: ${e.message ?: "I/O error"}", true)
             sendSimpleResponse(output, 500, "Internal Server Error", "Upload failed")
+            return false
         } finally {
-            onReceivingProgress(null)
+            if (chunkSessions.isEmpty()) {
+                onReceivingProgress(null)
+            }
         }
     }
 
     private fun handleReceiveText(
         contentLength: Long,
         input: BufferedInputStream,
-        output: BufferedOutputStream
-    ) {
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ): Boolean {
         val baos = ByteArrayOutputStream(contentLength.toInt().coerceAtMost(65_536))
         val read = copyStreamWithLimit(input, baos, contentLength) { delta ->
             lastActivityMs.set(System.currentTimeMillis())
@@ -740,7 +1204,7 @@ class ArcaDropServer(
         }
         if (read != contentLength) {
             sendSimpleResponse(output, 400, "Bad Request", "Incomplete text payload")
-            return
+            return false
         }
         val text = baos.toString(Charsets.UTF_8.name()).trim()
         if (text.isNotEmpty()) {
@@ -752,27 +1216,34 @@ class ArcaDropServer(
             statusCode = 200,
             statusText = "OK",
             contentType = "application/json; charset=utf-8",
-            body = """{"received":true}""".toByteArray(Charsets.UTF_8)
+            body = """{"received":true}""".toByteArray(Charsets.UTF_8),
+            keepAlive = keepAlive
         )
+        return keepAlive
     }
 
-    private fun handleCorsPreflight(originHeader: String?, output: BufferedOutputStream) {
+    private fun handleCorsPreflight(
+        originHeader: String?,
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ) {
         if (originHeader.isNullOrBlank()) {
-            sendSimpleResponse(output, 204, "No Content", "")
+            sendSimpleResponse(output, 204, "No Content", "", keepAlive)
             return
         }
         val originHost = extractHostFromUrl(originHeader)
         if (!isAllowedHostValue(originHost)) {
-            sendSimpleResponse(output, 403, "Forbidden", "Cross-origin access denied")
+            sendSimpleResponse(output, 403, "Forbidden", "Cross-origin access denied", false)
             return
         }
+        val connHeader = if (keepAlive) "keep-alive" else "close"
         val response = buildString {
             append("HTTP/1.1 204 No Content\r\n")
             append("Access-Control-Allow-Origin: ").append(originHeader.replace("\r", "").replace("\n", "")).append("\r\n")
             append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
-            append("Access-Control-Allow-Headers: Content-Type, X-Arca-Drop-Pin\r\n")
+            append("Access-Control-Allow-Headers: Content-Type, Range, X-Arca-Drop-Pin\r\n")
             append("Vary: Origin\r\n")
-            append("Connection: close\r\n\r\n")
+            append("Connection: ").append(connHeader).append("\r\n\r\n")
         }
         output.write(response.toByteArray(Charsets.US_ASCII))
         output.flush()
@@ -930,14 +1401,16 @@ class ArcaDropServer(
         output: BufferedOutputStream,
         statusCode: Int,
         statusText: String,
-        message: String
+        message: String,
+        keepAlive: Boolean = false
     ) {
         sendBytes(
             output = output,
             statusCode = statusCode,
             statusText = statusText,
             contentType = "text/plain; charset=utf-8",
-            body = message.toByteArray(Charsets.UTF_8)
+            body = message.toByteArray(Charsets.UTF_8),
+            keepAlive = keepAlive
         )
     }
 
@@ -947,8 +1420,10 @@ class ArcaDropServer(
         statusText: String,
         contentType: String,
         body: ByteArray,
-        extraHeaders: List<String> = emptyList()
+        extraHeaders: List<String> = emptyList(),
+        keepAlive: Boolean = false
     ) {
+        val connHeader = if (keepAlive) "keep-alive" else "close"
         val header = buildString {
             append("HTTP/1.1 ").append(statusCode).append(' ').append(statusText).append("\r\n")
             append("Content-Type: ").append(contentType).append("\r\n")
@@ -957,7 +1432,10 @@ class ArcaDropServer(
             for (h in extraHeaders) {
                 append(h).append("\r\n")
             }
-            append("Connection: close\r\n\r\n")
+            if (keepAlive) {
+                append("Keep-Alive: timeout=15, max=200\r\n")
+            }
+            append("Connection: ").append(connHeader).append("\r\n\r\n")
         }
         output.write(header.toByteArray(Charsets.US_ASCII))
         if (body.isNotEmpty()) {

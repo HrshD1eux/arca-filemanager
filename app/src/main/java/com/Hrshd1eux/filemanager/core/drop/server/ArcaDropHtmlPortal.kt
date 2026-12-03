@@ -630,6 +630,16 @@ object ArcaDropHtmlPortal {
         </div>
       </div>
 
+      <div id="dlProgressWrap" class="progress-wrap" style="margin-bottom:14px;">
+        <div class="section-head" style="margin-bottom:0">
+          <span id="dlProgressLabel" style="font-size:0.84rem;font-weight:600;">Downloading…</span>
+          <span id="dlProgressSpeed" style="font-size:0.82rem;color:var(--muted);">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="dlProgressFill" class="progress-fill"></div>
+        </div>
+      </div>
+
       <div id="filesGrid" class="grid"></div>
       <div id="emptyState" class="empty" style="display:none;">No shared files queued yet. Use "Send to Phone" above or add files in ARCA.</div>
     </section>
@@ -714,7 +724,7 @@ object ArcaDropHtmlPortal {
             '<div class="file-meta">' + esc(item.sizeText) + (item.rel !== item.name ? ' • ' + esc(item.rel) : '') + '</div>' +
             '<div class="file-actions">' +
               previewBtn +
-              '<a class="btn btn-primary" href="' + fileUrl + '" download="' + esc(item.name) + '">Download</a>' +
+              '<a class="btn btn-primary" href="' + fileUrl + '" download="' + esc(item.name) + '" onclick="return downloadFileSmart(event, \'' + esc(item.id) + '\')">Download</a>' +
             '</div>' +
           '</div>' +
         '</article>';
@@ -791,6 +801,115 @@ object ArcaDropHtmlPortal {
       fileInput.value = '';
     });
 
+    const CHUNK_THRESHOLD_BYTES = 8 * 1024 * 1024;
+    const CHUNK_SIZE_BYTES = 4 * 1024 * 1024;
+    const PARALLEL_WORKERS = 4;
+
+    async function downloadFileSmart(e, id) {
+      const item = ITEMS.find(x => x.id === id);
+      if (!item || item.size <= CHUNK_THRESHOLD_BYTES) return true;
+
+      const hasSavePicker = typeof window.showSaveFilePicker === 'function';
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+      const maxRamBlobBytes = isMobile ? (64 * 1024 * 1024) : (256 * 1024 * 1024);
+
+      if (!hasSavePicker && item.size > maxRamBlobBytes) {
+        return true; // Stream huge files natively straight to disk over unthrottled TCP socket
+      }
+
+      e.preventDefault();
+      const wrap = document.getElementById('dlProgressWrap');
+      const fill = document.getElementById('dlProgressFill');
+      const label = document.getElementById('dlProgressLabel');
+      const speed = document.getElementById('dlProgressSpeed');
+
+      let writable = null;
+      try {
+        if (hasSavePicker) {
+          const handle = await window.showSaveFilePicker({ suggestedName: item.name });
+          writable = await handle.createWritable();
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return false;
+        writable = null;
+        if (item.size > maxRamBlobBytes) {
+          window.location.href = '/file/' + encodeURIComponent(item.id) + '?pin=' + encodeURIComponent(PIN);
+          return false;
+        }
+      }
+
+      wrap.style.display = 'flex';
+      label.textContent = 'Downloading (4 streams): ' + item.name;
+      fill.style.width = '0%';
+      speed.textContent = '0%';
+
+      const total = item.size;
+      const chunks = [];
+      for (let off = 0; off < total; off += CHUNK_SIZE_BYTES) {
+        chunks.push({ index: chunks.length, start: off, end: Math.min(total - 1, off + CHUNK_SIZE_BYTES - 1) });
+      }
+      const memoryParts = writable ? null : new Array(chunks.length);
+      let completedBytes = 0;
+      let cursor = 0;
+      const startTime = performance.now();
+      const url = '/file/' + encodeURIComponent(item.id) + '?pin=' + encodeURIComponent(PIN);
+
+      async function worker() {
+        while (true) {
+          const idx = cursor++;
+          if (idx >= chunks.length) break;
+          const part = chunks[idx];
+          const res = await fetch(url, {
+            headers: {
+              'Range': 'bytes=' + part.start + '-' + part.end,
+              'X-Arca-Drop-Pin': PIN
+            }
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const buf = await res.arrayBuffer();
+          if (writable) {
+            await writable.write({ type: 'write', position: part.start, data: buf });
+          } else {
+            memoryParts[part.index] = buf;
+          }
+          completedBytes += buf.byteLength;
+          const pct = Math.min(100, Math.round((completedBytes * 100) / total));
+          const elapsedSec = Math.max((performance.now() - startTime) / 1000, 0.05);
+          const mbps = (completedBytes / (1024 * 1024)) / elapsedSec;
+          fill.style.width = pct + '%';
+          speed.textContent = pct + '% • ' + mbps.toFixed(1) + ' MB/s';
+        }
+      }
+
+      try {
+        await Promise.all(Array.from({ length: Math.min(PARALLEL_WORKERS, chunks.length) }, () => worker()));
+        if (writable) {
+          await writable.close();
+        } else {
+          const blob = new Blob(memoryParts, { type: item.mime || 'application/octet-stream' });
+          const blobUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = blobUrl;
+          a.download = item.name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        }
+        fill.style.width = '100%';
+        showToast('Downloaded ' + item.name);
+      } catch (_) {
+        if (writable) {
+          try { await writable.abort(); } catch (__) {}
+        }
+        showToast('Parallel download failed — using direct stream');
+        window.location.href = url;
+      } finally {
+        setTimeout(() => { wrap.style.display = 'none'; fill.style.width = '0%'; }, 1600);
+      }
+      return false;
+    }
+
     async function uploadFiles(files) {
       const wrap = document.getElementById('progressWrap');
       const fill = document.getElementById('progressFill');
@@ -798,15 +917,55 @@ object ArcaDropHtmlPortal {
       const speed = document.getElementById('progressSpeed');
       wrap.style.display = 'flex';
 
+      const largeFiles = files.filter(f => f.size > CHUNK_THRESHOLD_BYTES);
+      const smallFiles = files.filter(f => f.size <= CHUNK_THRESHOLD_BYTES);
       let okCount = 0;
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        label.textContent = 'Uploading (' + (i + 1) + '/' + files.length + '): ' + file.name;
-        const ok = await uploadSingleFile(file, (pct, mbps) => {
+
+      for (let i = 0; i < largeFiles.length; i++) {
+        const file = largeFiles[i];
+        label.textContent = 'Parallel (' + PARALLEL_WORKERS + ' streams • ' + (i + 1) + '/' + files.length + '): ' + file.name;
+        const ok = await uploadFileParallelChunked(file, (pct, mbps) => {
           fill.style.width = pct + '%';
           speed.textContent = pct + '% • ' + mbps.toFixed(1) + ' MB/s';
         });
         if (ok) okCount++;
+      }
+
+      if (smallFiles.length > 0) {
+        const totalSmallBytes = smallFiles.reduce((acc, f) => acc + Math.max(f.size, 1), 0);
+        const inFlight = new Map();
+        let completedSmall = 0;
+        let idxCursor = 0;
+        const smallStart = performance.now();
+
+        function updateSmallProgress() {
+          let active = 0;
+          for (const v of inFlight.values()) active += v;
+          const loaded = completedSmall + active;
+          const pct = Math.min(100, Math.round((loaded * 100) / totalSmallBytes));
+          const sec = Math.max((performance.now() - smallStart) / 1000, 0.05);
+          const mbps = (loaded / (1024 * 1024)) / sec;
+          fill.style.width = pct + '%';
+          speed.textContent = pct + '% • ' + mbps.toFixed(1) + ' MB/s';
+        }
+
+        label.textContent = 'Uploading ' + smallFiles.length + ' file(s)…';
+        async function smallWorker() {
+          while (true) {
+            const idx = idxCursor++;
+            if (idx >= smallFiles.length) break;
+            const file = smallFiles[idx];
+            const ok = await uploadSingleFile(file, (loadedBytes) => {
+              inFlight.set(idx, loadedBytes);
+              updateSmallProgress();
+            });
+            inFlight.delete(idx);
+            completedSmall += Math.max(file.size, 1);
+            if (ok) okCount++;
+            updateSmallProgress();
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(PARALLEL_WORKERS, smallFiles.length) }, () => smallWorker()));
       }
 
       fill.style.width = '100%';
@@ -814,18 +973,113 @@ object ArcaDropHtmlPortal {
       setTimeout(() => { wrap.style.display = 'none'; fill.style.width = '0%'; }, 1500);
     }
 
-    function uploadSingleFile(file, onProgress) {
+    async function uploadFileParallelChunked(file, onProgress) {
+      let uploadId = null;
+      try {
+        const initRes = await fetch('/api/upload/init?filename=' + encodeURIComponent(file.name) + '&size=' + file.size + '&pin=' + encodeURIComponent(PIN), {
+          method: 'POST',
+          headers: { 'X-Arca-Drop-Pin': PIN }
+        });
+        if (!initRes.ok) {
+          return await uploadSingleFileCompat(file, onProgress);
+        }
+        const initData = await initRes.json();
+        uploadId = initData.uploadId;
+        const chunkSize = initData.chunkSize || CHUNK_SIZE_BYTES;
+
+        const slices = [];
+        for (let off = 0; off < file.size; off += chunkSize) {
+          slices.push({ index: slices.length, offset: off, blob: file.slice(off, Math.min(file.size, off + chunkSize)) });
+        }
+
+        let completedBytes = 0;
+        const inFlight = new Map();
+        let cursor = 0;
+        const start = performance.now();
+
+        function notify() {
+          let active = 0;
+          for (const v of inFlight.values()) active += v;
+          const totalLoaded = completedBytes + active;
+          const pct = file.size > 0 ? Math.min(100, Math.round((totalLoaded * 100) / file.size)) : 100;
+          const sec = Math.max((performance.now() - start) / 1000, 0.05);
+          const mbps = (totalLoaded / (1024 * 1024)) / sec;
+          onProgress(pct, mbps);
+        }
+
+        async function worker() {
+          while (true) {
+            const idx = cursor++;
+            if (idx >= slices.length) break;
+            const part = slices[idx];
+            let ok = await sendChunkXhr(uploadId, part.offset, part.blob, (loaded) => {
+              inFlight.set(part.index, loaded);
+              notify();
+            });
+            if (!ok) {
+              ok = await sendChunkXhr(uploadId, part.offset, part.blob, (loaded) => {
+                inFlight.set(part.index, loaded);
+                notify();
+              });
+            }
+            inFlight.delete(part.index);
+            if (!ok) throw new Error('Chunk upload failed at offset ' + part.offset);
+            completedBytes += part.blob.size;
+            notify();
+          }
+        }
+
+        await Promise.all(Array.from({ length: Math.min(PARALLEL_WORKERS, slices.length) }, () => worker()));
+
+        const completeRes = await fetch('/api/upload/complete?id=' + encodeURIComponent(uploadId) + '&pin=' + encodeURIComponent(PIN), {
+          method: 'POST',
+          headers: { 'X-Arca-Drop-Pin': PIN }
+        });
+        return completeRes.ok;
+      } catch (_) {
+        if (uploadId) {
+          fetch('/api/upload/abort?id=' + encodeURIComponent(uploadId) + '&pin=' + encodeURIComponent(PIN), {
+            method: 'POST',
+            headers: { 'X-Arca-Drop-Pin': PIN }
+          }).catch(() => {});
+        }
+        return false;
+      }
+    }
+
+    function sendChunkXhr(uploadId, offset, blob, onLoaded) {
       return new Promise(resolve => {
         const xhr = new XMLHttpRequest();
-        const start = performance.now();
+        xhr.open('POST', '/api/upload/chunk?id=' + encodeURIComponent(uploadId) + '&offset=' + offset + '&pin=' + encodeURIComponent(PIN));
+        xhr.setRequestHeader('X-Arca-Drop-Pin', PIN);
+        xhr.upload.onprogress = e => {
+          if (e.lengthComputable) onLoaded(e.loaded);
+        };
+        xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
+        xhr.onerror = () => resolve(false);
+        xhr.onabort = () => resolve(false);
+        xhr.send(blob);
+      });
+    }
+
+    function uploadSingleFileCompat(file, onProgress) {
+      const start = performance.now();
+      return uploadSingleFile(file, (loadedBytes) => {
+        const pct = file.size > 0 ? Math.min(100, Math.round((loadedBytes * 100) / file.size)) : 100;
+        const sec = Math.max((performance.now() - start) / 1000, 0.05);
+        const mbps = (loadedBytes / (1024 * 1024)) / sec;
+        onProgress(pct, mbps);
+      });
+    }
+
+    function uploadSingleFile(file, onLoadedBytes) {
+      return new Promise(resolve => {
+        const xhr = new XMLHttpRequest();
         xhr.open('POST', '/upload?filename=' + encodeURIComponent(file.name) + '&pin=' + encodeURIComponent(PIN));
         xhr.setRequestHeader('X-Arca-Drop-Pin', PIN);
         xhr.upload.onprogress = e => {
-          if (e.lengthComputable && e.total > 0) {
-            const pct = Math.round((e.loaded * 100) / e.total);
-            const elapsedSec = Math.max((performance.now() - start) / 1000, 0.1);
-            const mbps = (e.loaded / (1024 * 1024)) / elapsedSec;
-            onProgress(pct, mbps);
+          if (e.lengthComputable) {
+            onLoadedBytes(e.loaded);
           }
         };
         xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.Hrshd1eux.filemanager.R
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import com.Hrshd1eux.filemanager.core.designsystem.VaultEmerald
 import com.Hrshd1eux.filemanager.core.lock.manager.AppLockManager
 import com.Hrshd1eux.filemanager.core.lock.model.AppLockMode
@@ -163,7 +164,8 @@ fun AppLockSettingsDialog(
                                 onCheckedChange = { isChecked ->
                                     val newMode = if (isChecked) AppLockMode.BIOMETRIC_WITH_PIN else AppLockMode.PIN
                                     appLockManager.updateSettings(settings.copy(mode = newMode))
-                                }
+                                },
+                                colors = ArcaSwitchDefaults.colors()
                             )
                         }
                     }
@@ -195,7 +197,8 @@ fun AppLockSettingsDialog(
                             checked = settings.lockOnScreenOff,
                             onCheckedChange = { isChecked ->
                                 appLockManager.updateSettings(settings.copy(lockOnScreenOff = isChecked))
-                            }
+                            },
+                            colors = ArcaSwitchDefaults.colors()
                         )
                     }
 

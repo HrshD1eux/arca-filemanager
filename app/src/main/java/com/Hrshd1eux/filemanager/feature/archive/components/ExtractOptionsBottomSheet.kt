@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.Hrshd1eux.filemanager.R
@@ -248,7 +249,8 @@ fun ExtractOptionsBottomSheet(
                         }
                         Switch(
                             checked = verifyIntegrity,
-                            onCheckedChange = { verifyIntegrity = it }
+                            onCheckedChange = { verifyIntegrity = it },
+                            colors = ArcaSwitchDefaults.colors()
                         )
                     }
                 }

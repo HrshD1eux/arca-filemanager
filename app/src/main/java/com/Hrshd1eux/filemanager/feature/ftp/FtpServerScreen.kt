@@ -100,6 +100,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Hrshd1eux.filemanager.core.designsystem.AdaptiveButtonRow
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import com.Hrshd1eux.filemanager.core.designsystem.FolderYellow
 import com.Hrshd1eux.filemanager.core.designsystem.VaultEmerald
 import com.Hrshd1eux.filemanager.core.ftp.server.FtpActivityLog
@@ -965,7 +966,8 @@ private fun FtpServerSettingsCard(
                     Switch(
                         checked = config.isAnonymousAllowed,
                         onCheckedChange = { if (!isServerRunning) onUpdateAnonymous(it) },
-                        enabled = !isServerRunning
+                        enabled = !isServerRunning,
+                        colors = ArcaSwitchDefaults.colors()
                     )
                 }
 
@@ -1075,7 +1077,8 @@ private fun FtpServerSettingsCard(
                     Switch(
                         checked = config.shareApkEnabled,
                         onCheckedChange = { if (!isServerRunning) onUpdateShareApk(it) },
-                        enabled = !isServerRunning
+                        enabled = !isServerRunning,
+                        colors = ArcaSwitchDefaults.colors()
                     )
                 }
             }

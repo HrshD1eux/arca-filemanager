@@ -693,4 +693,12 @@
     <string name="sort_dialog_title">Sort by</string>
     <string name="language_system_default">System Default</string>
     <string name="language_system_default_desc">Follow System Language</string>
+    <string name="picker_app_label">ARCA</string>
+    <string name="picker_title_single">Select File</string>
+    <string name="picker_title_multiple">Select Files</string>
+    <string name="picker_action_select_count">Select (%1$d)</string>
+    <string name="picker_tab_browse">Browse</string>
+    <string name="picker_filter_all">All Files</string>
+    <string name="picker_show_all_types">Show all</string>
+    <string name="picker_empty_folder">No matching files here</string>
 </resources>

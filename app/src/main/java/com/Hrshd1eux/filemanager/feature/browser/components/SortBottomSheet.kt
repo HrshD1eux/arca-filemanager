@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.Hrshd1eux.filemanager.R
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import com.Hrshd1eux.filemanager.core.display.model.SortDirection
 import com.Hrshd1eux.filemanager.core.display.model.SortField
 import com.Hrshd1eux.filemanager.core.display.model.SortOrder
@@ -148,7 +149,8 @@ fun SortBottomSheet(
                 }
                 Switch(
                     checked = currentOrder.foldersFirst,
-                    onCheckedChange = { onSortOrderChange(currentOrder.copy(foldersFirst = it)) }
+                    onCheckedChange = { onSortOrderChange(currentOrder.copy(foldersFirst = it)) },
+                    colors = ArcaSwitchDefaults.colors()
                 )
             }
 
@@ -178,7 +180,8 @@ fun SortBottomSheet(
                     }
                     Switch(
                         checked = showHiddenFiles,
-                        onCheckedChange = onShowHiddenFilesChange
+                        onCheckedChange = onShowHiddenFilesChange,
+                        colors = ArcaSwitchDefaults.colors()
                     )
                 }
             }

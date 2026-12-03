@@ -692,5 +692,14 @@
     <string name="sort_dialog_title">இதன்படி வரிசைப்படுத்து</string>
     <string name="language_system_default">கணினி இயல்புநிலை</string>
     <string name="language_system_default_desc">கணினி மொழியைப் பின்தொடரவும்</string>
-    <string name="theme_mode_dynamic">Dynamic</string>`n</resources>
+    <string name="theme_mode_dynamic">Dynamic</string>
+    <string name="picker_app_label">ARCA</string>
+    <string name="picker_title_single">கோப்பைத் தேர்ந்தெடு</string>
+    <string name="picker_title_multiple">கோப்புகளைத் தேர்ந்தெடு</string>
+    <string name="picker_action_select_count">தேர்ந்தெடு (%1$d)</string>
+    <string name="picker_tab_browse">உலாவு</string>
+    <string name="picker_filter_all">அனைத்துக் கோப்புகள்</string>
+    <string name="picker_show_all_types">அனைத்தையும் காட்டு</string>
+    <string name="picker_empty_folder">பொருந்தும் கோப்புகள் எதுவும் இல்லை</string>
+</resources>
 

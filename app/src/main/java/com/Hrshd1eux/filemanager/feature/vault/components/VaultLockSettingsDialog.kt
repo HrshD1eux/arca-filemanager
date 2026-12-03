@@ -27,7 +27,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import com.Hrshd1eux.filemanager.core.designsystem.VaultEmerald
 import com.Hrshd1eux.filemanager.core.vault.lock.VaultAutoLockTimeout
 import com.Hrshd1eux.filemanager.core.vault.lock.VaultLockSettings
@@ -161,7 +161,7 @@ fun VaultLockSettingsDialog(
                     Switch(
                         checked = lockOnBg,
                         onCheckedChange = { lockOnBg = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = VaultEmerald)
+                        colors = ArcaSwitchDefaults.colors(checkedTrackColor = VaultEmerald)
                     )
                 }
 
@@ -191,7 +191,7 @@ fun VaultLockSettingsDialog(
                     Switch(
                         checked = lockOnScreenOff,
                         onCheckedChange = { lockOnScreenOff = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = VaultEmerald)
+                        colors = ArcaSwitchDefaults.colors(checkedTrackColor = VaultEmerald)
                     )
                 }
 
@@ -220,7 +220,7 @@ fun VaultLockSettingsDialog(
                         Switch(
                             checked = isBiometricEnabled,
                             onCheckedChange = { isBiometricEnabled = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = VaultEmerald)
+                            colors = ArcaSwitchDefaults.colors(checkedTrackColor = VaultEmerald)
                         )
                     }
                 }
@@ -261,7 +261,7 @@ fun VaultLockSettingsDialog(
                     Switch(
                         checked = isVaultHidden,
                         onCheckedChange = { isVaultHidden = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = VaultEmerald)
+                        colors = ArcaSwitchDefaults.colors(checkedTrackColor = VaultEmerald)
                     )
                 }
 

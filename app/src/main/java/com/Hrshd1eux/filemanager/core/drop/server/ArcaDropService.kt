@@ -145,13 +145,22 @@ class ArcaDropService : Service() {
                 manager.onServerStarted(dropServer.effectivePort, dropServer.sessionPin, liveIp)
                 updateNotification(liveIp, dropServer.effectivePort, dropServer.sessionPin, null)
 
-                // Live state observer for transfer progress updates
+                // Live state observer for transfer progress updates (throttled to avoid Binder IPC stalls)
                 serviceScope.launch {
+                    var lastNotifTimeMs = 0L
+                    var wasReceiving = false
                     manager.state.collect { st ->
                         if (st.isRunning) {
-                            val activePort = server?.effectivePort ?: st.port
-                            val activePin = server?.sessionPin ?: st.pin
-                            updateNotification(st.ipAddress, activePort, activePin, st.activeReceiving)
+                            val now = System.currentTimeMillis()
+                            val isReceivingNow = st.activeReceiving != null
+                            val stateTransitioned = isReceivingNow != wasReceiving
+                            if (stateTransitioned || now - lastNotifTimeMs >= 250L) {
+                                lastNotifTimeMs = now
+                                wasReceiving = isReceivingNow
+                                val activePort = server?.effectivePort ?: st.port
+                                val activePin = server?.sessionPin ?: st.pin
+                                updateNotification(st.ipAddress, activePort, activePin, st.activeReceiving)
+                            }
                         }
                     }
                 }
@@ -254,8 +263,12 @@ class ArcaDropService : Service() {
             }
 
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            @Suppress("DEPRECATION")
-            val lockMode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
             wifiLock = wm?.createWifiLock(lockMode, "ARCA:ArcaDropWifiLock")?.apply {
                 setReferenceCounted(false)
                 acquire()

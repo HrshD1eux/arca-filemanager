@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.Hrshd1eux.filemanager.R
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import com.Hrshd1eux.filemanager.core.designsystem.FolderYellow
 import com.Hrshd1eux.filemanager.core.designsystem.VaultEmerald
 import com.Hrshd1eux.filemanager.core.favorites.repository.FavoritesRepository
@@ -532,7 +533,8 @@ fun DestinationPickerDialog(
                         }
                         Switch(
                             checked = verifyIntegrity,
-                            onCheckedChange = { verifyIntegrity = it }
+                            onCheckedChange = { verifyIntegrity = it },
+                            colors = ArcaSwitchDefaults.colors()
                         )
                     }
                 }
