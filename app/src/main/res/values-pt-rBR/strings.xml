@@ -701,5 +701,7 @@
     <string name="picker_filter_all">Todos os arquivos</string>
     <string name="picker_show_all_types">Mostrar tudo</string>
     <string name="picker_empty_folder">Nenhum arquivo correspondente aqui</string>
+    <string name="drop_add_from_other_apps">Outros apps</string>
+    <string name="picker_subtitle_folders_hint">Toque na pasta para abrir • Marque vários itens</string>
 </resources>
 

@@ -223,7 +223,10 @@ fun ArcaNavHost(
                 onNavigateToDirectory = { path ->
                     navController.navigate(Screen.Browser(initialPath = path, title = File(path).name))
                 },
-                onNavigateToInstalledApps = { navController.navigate(Screen.InstalledApps) }
+                onNavigateToInstalledApps = { navController.navigate(Screen.InstalledApps) },
+                onNavigateToArcaDrop = { receiveDir, autoStart ->
+                    navController.navigate(Screen.ArcaDrop(receiveDir = receiveDir, autoStart = autoStart))
+                }
             )
         }
 
@@ -243,6 +246,9 @@ fun ArcaNavHost(
                 },
                 onNavigateToVault = {
                     navController.navigate(Screen.Vault)
+                },
+                onNavigateToArcaDrop = { receiveDir, autoStart ->
+                    navController.navigate(Screen.ArcaDrop(receiveDir = receiveDir, autoStart = autoStart))
                 }
             )
         }
@@ -256,7 +262,10 @@ fun ArcaNavHost(
             val route = backStackEntry.toRoute<Screen.LargeFiles>()
             LargeFilesScreen(
                 rootPath = route.rootPath,
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToArcaDrop = { receiveDir, autoStart ->
+                    navController.navigate(Screen.ArcaDrop(receiveDir = receiveDir, autoStart = autoStart))
+                }
             )
         }
 

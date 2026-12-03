@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.update
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 /**
  * Singleton state coordinator for ARCA Drop sessions, folder expansion,
@@ -79,6 +81,27 @@ class ArcaDropManager private constructor() {
         _state.update { it.copy(sharedText = cleaned) }
     }
 
+    fun addFilePaths(paths: List<String>) {
+        if (paths.isEmpty()) return
+        val nodes = paths.mapNotNull { raw ->
+            val f = File(raw)
+            if (f.exists()) {
+                StorageNode(
+                    id = f.absolutePath,
+                    name = f.name,
+                    path = f.absolutePath,
+                    isDirectory = f.isDirectory,
+                    size = if (f.isFile) f.length() else 0L
+                )
+            } else {
+                null
+            }
+        }
+        if (nodes.isNotEmpty()) {
+            addStorageNodes(nodes)
+        }
+    }
+
     fun addStorageNodes(nodes: List<StorageNode>) {
         val newItems = ArrayList<DropTransferItem>()
         for (node in nodes) {
@@ -114,72 +137,98 @@ class ArcaDropManager private constructor() {
 
     fun stageExternalUris(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
+        val uniqueUris = uris.distinct()
         val stageDir = File(context.cacheDir, "arca_drop_stage").apply { mkdirs() }
         stageRootDir = stageDir
 
-        val stagedItems = ArrayList<DropTransferItem>()
-        val resolver = context.contentResolver
-        for (uri in uris) {
-            var displayName = "shared_${System.currentTimeMillis()}"
-            var reportedSize = -1L
-
-            runCatching {
-                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-                    ?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (nameIdx >= 0) {
-                                cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
-                            }
-                            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                                reportedSize = cursor.getLong(sizeIdx)
-                            }
-                        }
-                    }
+        val workerCount = minOf(4, uniqueUris.size).coerceAtLeast(1)
+        val pool = Executors.newFixedThreadPool(workerCount)
+        val stagedItems: List<DropTransferItem> = try {
+            val tasks = uniqueUris.map { uri ->
+                Callable<DropTransferItem?> {
+                    stageSingleUri(context, stageDir, uri)
+                }
             }
-
-            val cleanName = ArcaDropServer.sanitizeUploadFilename(displayName)
-            val stagedFile = File(stageDir, "${UUID.randomUUID()}_$cleanName")
-
-            val copied = runCatching {
-                resolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(stagedFile).use { output ->
-                        val buf = ByteArray(65_536)
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            output.write(buf, 0, read)
-                        }
-                    }
-                    true
-                } ?: false
-            }.getOrDefault(false)
-
-            if (copied && stagedFile.exists()) {
-                val actualSize = if (stagedFile.length() > 0L) stagedFile.length() else reportedSize.coerceAtLeast(0L)
-                val mime = resolver.getType(uri) ?: resolveMimeType(cleanName)
-                stagedItems.add(
-                    DropTransferItem(
-                        id = UUID.randomUUID().toString(),
-                        name = cleanName,
-                        relativePath = cleanName,
-                        mimeType = mime,
-                        size = actualSize,
-                        file = stagedFile,
-                        staged = true
-                    )
-                )
-            } else {
-                stagedFile.delete()
+            pool.invokeAll(tasks).mapNotNull { future ->
+                runCatching { future.get() }.getOrNull()
             }
+        } finally {
+            pool.shutdownNow()
         }
 
         if (stagedItems.isNotEmpty()) {
             _state.update { current ->
-                current.copy(sharedItems = current.sharedItems + stagedItems)
+                val existingPaths = current.sharedItems.mapNotNull { it.file?.absolutePath }.toSet()
+                val uniqueAdded = stagedItems.filter { it.file?.absolutePath !in existingPaths }
+                if (uniqueAdded.isEmpty()) current else current.copy(sharedItems = current.sharedItems + uniqueAdded)
             }
             appendLog("Staged ${stagedItems.size} shared item(s)", false)
+        }
+    }
+
+    private fun stageSingleUri(context: Context, stageDir: File, uri: Uri): DropTransferItem? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val localPath = uri.path
+            if (!localPath.isNullOrBlank() && !PathJumpResolver.isProtectedVaultPath(localPath)) {
+                val localFile = File(localPath)
+                if (localFile.exists() && localFile.isFile && localFile.canRead()) {
+                    return fileToTransferItem(localFile, localFile.name)
+                }
+            }
+        }
+
+        val resolver = context.contentResolver
+        var displayName = "shared_${System.currentTimeMillis()}"
+        var reportedSize = -1L
+
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0) {
+                            cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                        }
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            reportedSize = cursor.getLong(sizeIdx)
+                        }
+                    }
+                }
+        }
+
+        val cleanName = ArcaDropServer.sanitizeUploadFilename(displayName)
+        val stagedFile = File(stageDir, "${UUID.randomUUID()}_$cleanName")
+
+        val copied = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(stagedFile).use { output ->
+                    val buf = ByteArray(262_144)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                    }
+                }
+                true
+            } ?: false
+        }.getOrDefault(false)
+
+        return if (copied && stagedFile.exists()) {
+            val actualSize = if (stagedFile.length() > 0L) stagedFile.length() else reportedSize.coerceAtLeast(0L)
+            val mime = resolver.getType(uri) ?: resolveMimeType(cleanName)
+            DropTransferItem(
+                id = UUID.randomUUID().toString(),
+                name = cleanName,
+                relativePath = cleanName,
+                mimeType = mime,
+                size = actualSize,
+                file = stagedFile,
+                staged = true
+            )
+        } else {
+            stagedFile.delete()
+            null
         }
     }
 

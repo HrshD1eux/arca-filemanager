@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.Socket
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.zip.ZipInputStream
@@ -28,9 +29,9 @@ class ArcaDropServerTest {
     private lateinit var shareDir: File
     private var sharedItems: List<DropTransferItem> = emptyList()
     private var sharedText: String? = null
-    private val receivedFiles = mutableListOf<Triple<String, String, Long>>()
-    private val receivedTexts = mutableListOf<String>()
-    private val receivingProgressEvents = mutableListOf<com.Hrshd1eux.filemanager.core.drop.model.DropReceivingProgress?>()
+    private val receivedFiles = Collections.synchronizedList(mutableListOf<Triple<String, String, Long>>())
+    private val receivedTexts = Collections.synchronizedList(mutableListOf<String>())
+    private val receivingProgressEvents = Collections.synchronizedList(mutableListOf<com.Hrshd1eux.filemanager.core.drop.model.DropReceivingProgress?>())
 
     private lateinit var server: ArcaDropServer
 
@@ -82,6 +83,8 @@ class ArcaDropServerTest {
 
         val portalHtml = authed.body.toString(Charsets.UTF_8)
         assertTrue("Portal should use light theme background #F8FAFC", portalHtml.contains("#F8FAFC"))
+        assertTrue("Portal should include parallel multi-file download", portalHtml.contains("downloadSelectedParallel"))
+        assertTrue("Portal should include multi-file upload pool", portalHtml.contains("MAX_CONCURRENT_LARGE_UPLOADS"))
         assertTrue("Shared text must be XSS-escaped", portalHtml.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
         assertFalse("Raw unescaped script tag must not appear", portalHtml.contains("<script>alert(1)</script>"))
 
@@ -177,6 +180,116 @@ class ArcaDropServerTest {
         }
         assertEquals("0123456789ABCDEF", entries["notes.txt"])
         assertEquals("Nested folder file", entries["Project/nested/readme.md"])
+
+        // Selective ZIP /download-all?ids=item-2 excludes unselected files
+        val selectedZipResp = sendRawHttp(
+            "GET /download-all?ids=item-2 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Arca-Drop-Pin: 482910\r\nConnection: close\r\n\r\n"
+        )
+        assertEquals(200, selectedZipResp.statusCode)
+        val selectedEntries = mutableMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(selectedZipResp.body)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                selectedEntries[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
+                entry = zis.nextEntry
+            }
+        }
+        assertEquals(1, selectedEntries.size)
+        assertEquals("Nested folder file", selectedEntries["Project/nested/readme.md"])
+    }
+
+    @Test
+    fun concurrentMultiFileUploads_aggregateProgressAndPreserveAllFiles() {
+        receivingProgressEvents.clear()
+        val payloadA = ByteArray(240_000) { i -> ((i * 13 + 3) and 0xFF).toByte() }
+        val payloadB = ByteArray(240_000) { i -> ((i * 29 + 11) and 0xFF).toByte() }
+        val payloadC = ByteArray(48_000) { i -> ((i * 7 + 5) and 0xFF).toByte() }
+
+        val initA = sendRawHttp(
+            "POST /api/upload/init?filename=same.bin&size=${payloadA.size} HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        val initB = sendRawHttp(
+            "POST /api/upload/init?filename=same.bin&size=${payloadB.size} HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        val idA = Regex("\"uploadId\":\"([^\"]+)\"").find(initA.body.toString(Charsets.UTF_8))!!.groupValues[1]
+        val idB = Regex("\"uploadId\":\"([^\"]+)\"").find(initB.body.toString(Charsets.UTF_8))!!.groupValues[1]
+
+        val pool = Executors.newFixedThreadPool(5)
+        try {
+            val midA1 = payloadA.copyOfRange(0, 120_000)
+            val midA2 = payloadA.copyOfRange(120_000, payloadA.size)
+            val midB1 = payloadB.copyOfRange(0, 120_000)
+            val midB2 = payloadB.copyOfRange(120_000, payloadB.size)
+
+            val futures = listOf(
+                pool.submit(Callable {
+                    sendRawHttp(
+                        header = "POST /api/upload/chunk?id=$idA&offset=0 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${midA1.size}\r\nConnection: close\r\n\r\n",
+                        body = midA1
+                    )
+                }),
+                pool.submit(Callable {
+                    sendRawHttp(
+                        header = "POST /api/upload/chunk?id=$idB&offset=120000 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${midB2.size}\r\nConnection: close\r\n\r\n",
+                        body = midB2
+                    )
+                }),
+                pool.submit(Callable {
+                    sendRawHttp(
+                        header = "POST /upload?filename=small.bin HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${payloadC.size}\r\nConnection: close\r\n\r\n",
+                        body = payloadC
+                    )
+                }),
+                pool.submit(Callable {
+                    sendRawHttp(
+                        header = "POST /api/upload/chunk?id=$idA&offset=120000 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${midA2.size}\r\nConnection: close\r\n\r\n",
+                        body = midA2
+                    )
+                }),
+                pool.submit(Callable {
+                    sendRawHttp(
+                        header = "POST /api/upload/chunk?id=$idB&offset=0 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${midB1.size}\r\nConnection: close\r\n\r\n",
+                        body = midB1
+                    )
+                })
+            )
+            for (f in futures) {
+                assertEquals(200, f.get().statusCode)
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        // Before completing B, completing A must keep progress non-null because B is still open
+        val completeA = sendRawHttp(
+            "POST /api/upload/complete?id=$idA HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        assertEquals(200, completeA.statusCode)
+        assertTrue(receivingProgressEvents.lastOrNull() != null)
+
+        val completeB = sendRawHttp(
+            "POST /api/upload/complete?id=$idB HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        assertEquals(200, completeB.statusCode)
+        assertEquals(null, receivingProgressEvents.lastOrNull())
+        val snapshot = synchronized(receivingProgressEvents) { receivingProgressEvents.toList() }
+        assertTrue(snapshot.filterNotNull().any { it.fileName.contains("2 files") || it.fileName.contains("3 files") })
+
+        val saved1 = File(receiveDir, "same.bin")
+        val saved2 = File(receiveDir, "same_1.bin")
+        val saved3 = File(receiveDir, "small.bin")
+        assertTrue(saved1.exists())
+        assertTrue(saved2.exists())
+        assertTrue(saved3.exists())
+        assertArrayEquals(payloadC, saved3.readBytes())
+        val digests = setOf(
+            saved1.readBytes().contentHashCode(),
+            saved2.readBytes().contentHashCode()
+        )
+        assertEquals(
+            setOf(payloadA.contentHashCode(), payloadB.contentHashCode()),
+            digests
+        )
     }
 
     @Test

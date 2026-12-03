@@ -701,5 +701,7 @@
     <string name="picker_filter_all">Все файлы</string>
     <string name="picker_show_all_types">Показать все</string>
     <string name="picker_empty_folder">Подходящих файлов не найдено</string>
+    <string name="drop_add_from_other_apps">Другие приложения</string>
+    <string name="picker_subtitle_folders_hint">Нажмите папку для открытия • Отметьте несколько</string>
 </resources>
 

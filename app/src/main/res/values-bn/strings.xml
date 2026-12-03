@@ -701,5 +701,7 @@
     <string name="picker_filter_all">সব ফাইল</string>
     <string name="picker_show_all_types">সব দেখান</string>
     <string name="picker_empty_folder">এখানে কোনো মিল থাকা ফাইল নেই</string>
+    <string name="drop_add_from_other_apps">অন্যান্য অ্যাপ</string>
+    <string name="picker_subtitle_folders_hint">খুলতে ফোল্ডারে ট্যাপ করুন • একাধিক যোগ করতে চেক করুন</string>
 </resources>
 

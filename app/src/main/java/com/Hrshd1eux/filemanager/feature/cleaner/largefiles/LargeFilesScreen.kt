@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -63,6 +64,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import com.Hrshd1eux.filemanager.R
 import com.Hrshd1eux.filemanager.core.designsystem.SelectionHaptics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +75,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Hrshd1eux.filemanager.core.cleaner.model.LargeFileThreshold
 import com.Hrshd1eux.filemanager.core.designsystem.FolderYellow
 import com.Hrshd1eux.filemanager.core.designsystem.ZipOrange
+import com.Hrshd1eux.filemanager.core.drop.server.ArcaDropManager
 import com.Hrshd1eux.filemanager.core.storage.model.StorageNode
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import com.Hrshd1eux.filemanager.core.storage.util.FileShareHelper
@@ -84,6 +88,7 @@ import com.Hrshd1eux.filemanager.feature.properties.FilePropertiesSheet
 fun LargeFilesScreen(
     rootPath: String? = null,
     onNavigateBack: () -> Unit,
+    onNavigateToArcaDrop: (receiveDir: String?, autoStart: Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     viewModel: LargeFilesViewModel = viewModel()
 ) {
@@ -169,6 +174,25 @@ fun LargeFilesScreen(
                                 expanded = showSelectionOverflowMenu,
                                 onDismissRequest = { showSelectionOverflowMenu = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_send_arca_drop)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Wifi,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        showSelectionOverflowMenu = false
+                                        val selectedNodes = state?.files?.filter { selectedIds.contains(it.id) }.orEmpty()
+                                        if (selectedNodes.isNotEmpty()) {
+                                            ArcaDropManager.getInstance().addStorageNodes(selectedNodes)
+                                            viewModel.clearSelection()
+                                            onNavigateToArcaDrop(null, true)
+                                        }
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Properties") },
                                     leadingIcon = {

@@ -701,5 +701,7 @@
     <string name="picker_filter_all">सर्व फायली</string>
     <string name="picker_show_all_types">सर्व दाखवा</string>
     <string name="picker_empty_folder">येथे कोणतीही जुळणारी फाइल नाही</string>
+    <string name="drop_add_from_other_apps">इतर ॲप्स</string>
+    <string name="picker_subtitle_folders_hint">उघडण्यासाठी फोल्डरवर टॅप करा • एकाधिक जोडण्यासाठी चेक करा</string>
 </resources>
 

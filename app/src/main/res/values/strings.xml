@@ -701,4 +701,6 @@
     <string name="picker_filter_all">All Files</string>
     <string name="picker_show_all_types">Show all</string>
     <string name="picker_empty_folder">No matching files here</string>
+    <string name="drop_add_from_other_apps">Other Apps</string>
+    <string name="picker_subtitle_folders_hint">Tap a folder to open • Check boxes to add multiple</string>
 </resources>

@@ -701,5 +701,7 @@
     <string name="picker_filter_all">అన్ని ఫైళ్లు</string>
     <string name="picker_show_all_types">అన్నీ చూపించు</string>
     <string name="picker_empty_folder">ఇక్కడ సరిపోయే ఫైళ్లు ఏవీ లేవు</string>
+    <string name="drop_add_from_other_apps">ఇతర యాప్‌లు</string>
+    <string name="picker_subtitle_folders_hint">తెరవడానికి ఫోల్డర్‌ను తాకండి • ఒకటి కంటే ఎక్కువ ఎంచుకోండి</string>
 </resources>
 

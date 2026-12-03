@@ -35,12 +35,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -110,6 +112,18 @@ private enum class PickerSourceTab {
  */
 class FilePickerActivity : ComponentActivity() {
 
+    companion object {
+        const val EXTRA_INTERNAL_MULTI_PICK = "com.Hrshd1eux.filemanager.EXTRA_INTERNAL_MULTI_PICK"
+        const val EXTRA_SELECTED_PATHS = "com.Hrshd1eux.filemanager.EXTRA_SELECTED_PATHS"
+
+        fun createInternalMultiPickIntent(context: Context): Intent {
+            return Intent(context, FilePickerActivity::class.java).apply {
+                putExtra(EXTRA_INTERNAL_MULTI_PICK, true)
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+    }
+
     override fun attachBaseContext(newBase: Context) {
         val lang = AppLocaleManager.getCurrentLanguageTag(newBase)
         val wrapped = AppLocaleManager.applyLocaleContext(newBase, lang)
@@ -120,11 +134,18 @@ class FilePickerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val allowMultiple = intent?.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) == true
-        val acceptedMimeTypes = FilePickerSupport.parseAcceptedMimeTypes(
-            primaryType = intent?.type,
-            extraMimeTypes = intent?.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)
-        )
+        val isInternalMultiPick = callingActivity?.packageName == packageName &&
+            intent?.getBooleanExtra(EXTRA_INTERNAL_MULTI_PICK, false) == true
+        val allowMultiple = isInternalMultiPick ||
+            intent?.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) == true
+        val acceptedMimeTypes = if (isInternalMultiPick) {
+            listOf("*/*")
+        } else {
+            FilePickerSupport.parseAcceptedMimeTypes(
+                primaryType = intent?.type,
+                extraMimeTypes = intent?.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)
+            )
+        }
 
         setContent {
             val appSettings = remember { AppSettingsRepository.getInstance(applicationContext) }
@@ -149,6 +170,7 @@ class FilePickerActivity : ComponentActivity() {
                     } else {
                         FilePickerScreen(
                             allowMultiple = allowMultiple,
+                            allowFolderSelection = isInternalMultiPick,
                             acceptedMimeTypes = acceptedMimeTypes,
                             showHiddenFiles = showHiddenFiles,
                             onCancel = {
@@ -156,20 +178,31 @@ class FilePickerActivity : ComponentActivity() {
                                 finish()
                             },
                             onConfirmSelection = { selectedFiles ->
-                                val uris = mutableListOf<Uri>()
-                                for (node in selectedFiles) {
-                                    val uri = FilePickerSupport.resolvePickedFileUri(this@FilePickerActivity, File(node.path))
-                                    if (uri != null) {
-                                        uris.add(uri)
+                                if (isInternalMultiPick) {
+                                    val paths = ArrayList(selectedFiles.map { it.path })
+                                    if (paths.isNotEmpty()) {
+                                        val resultIntent = Intent().putStringArrayListExtra(EXTRA_SELECTED_PATHS, paths)
+                                        setResult(Activity.RESULT_OK, resultIntent)
+                                    } else {
+                                        setResult(Activity.RESULT_CANCELED)
                                     }
-                                }
-                                val resultIntent = FilePickerSupport.buildPickerResultIntent(uris, allowMultiple)
-                                if (resultIntent != null) {
-                                    setResult(Activity.RESULT_OK, resultIntent)
+                                    finish()
                                 } else {
-                                    setResult(Activity.RESULT_CANCELED)
+                                    val uris = mutableListOf<Uri>()
+                                    for (node in selectedFiles) {
+                                        val uri = FilePickerSupport.resolvePickedFileUri(this@FilePickerActivity, File(node.path))
+                                        if (uri != null) {
+                                            uris.add(uri)
+                                        }
+                                    }
+                                    val resultIntent = FilePickerSupport.buildPickerResultIntent(uris, allowMultiple)
+                                    if (resultIntent != null) {
+                                        setResult(Activity.RESULT_OK, resultIntent)
+                                    } else {
+                                        setResult(Activity.RESULT_CANCELED)
+                                    }
+                                    finish()
                                 }
-                                finish()
                             }
                         )
                     }
@@ -183,6 +216,7 @@ class FilePickerActivity : ComponentActivity() {
 @Composable
 private fun FilePickerScreen(
     allowMultiple: Boolean,
+    allowFolderSelection: Boolean = false,
     acceptedMimeTypes: List<String>,
     showHiddenFiles: Boolean,
     onCancel: () -> Unit,
@@ -314,10 +348,13 @@ private fun FilePickerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val filterLabel = if (!hasRestrictiveFilter || ignoreMimeFilter) {
-                            stringResource(R.string.picker_filter_all)
-                        } else {
-                            acceptedMimeTypes.joinToString(", ")
+                        val filterLabel = when {
+                            allowFolderSelection && (!hasRestrictiveFilter || ignoreMimeFilter) ->
+                                stringResource(R.string.picker_subtitle_folders_hint)
+                            !hasRestrictiveFilter || ignoreMimeFilter ->
+                                stringResource(R.string.picker_filter_all)
+                            else ->
+                                acceptedMimeTypes.joinToString(", ")
                         }
                         Text(
                             text = filterLabel,
@@ -337,6 +374,32 @@ private fun FilePickerScreen(
                     }
                 },
                 actions = {
+                    if (allowMultiple) {
+                        val selectableVisible = visibleItems.filter { allowFolderSelection || !it.isDirectory }
+                        val allVisibleSelected = selectableVisible.isNotEmpty() &&
+                            selectableVisible.all { candidate -> selectedNodes.any { it.path == candidate.path } }
+                        IconButton(
+                            enabled = selectableVisible.isNotEmpty(),
+                            onClick = {
+                                if (allVisibleSelected) {
+                                    val visiblePaths = selectableVisible.map { it.path }.toSet()
+                                    selectedNodes.removeAll { it.path in visiblePaths }
+                                } else {
+                                    val existingPaths = selectedNodes.map { it.path }.toSet()
+                                    selectableVisible.filter { it.path !in existingPaths }.forEach { selectedNodes.add(it) }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (allVisibleSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
+                                contentDescription = if (allVisibleSelected) {
+                                    stringResource(R.string.action_deselect_all)
+                                } else {
+                                    stringResource(R.string.action_select_all)
+                                }
+                            )
+                        }
+                    }
                     if (hasRestrictiveFilter) {
                         FilterChip(
                             selected = ignoreMimeFilter,
@@ -531,20 +594,26 @@ private fun FilePickerScreen(
                 ) {
                     items(visibleItems, key = { it.path }) { node ->
                         val isSelected = selectedNodes.any { it.path == node.path }
+                        val toggleSelection = {
+                            if (isSelected) {
+                                selectedNodes.removeAll { it.path == node.path }
+                            } else {
+                                selectedNodes.add(node)
+                            }
+                            Unit
+                        }
                         PickerNodeRow(
                             node = node,
                             allowMultiple = allowMultiple,
+                            allowFolderSelection = allowFolderSelection,
                             isSelected = isSelected,
+                            onToggleSelect = toggleSelection,
                             onClick = {
                                 if (node.isDirectory) {
                                     activeTab = PickerSourceTab.BROWSE
                                     currentPath = node.path
                                 } else if (allowMultiple) {
-                                    if (isSelected) {
-                                        selectedNodes.removeAll { it.path == node.path }
-                                    } else {
-                                        selectedNodes.add(node)
-                                    }
+                                    toggleSelection()
                                 } else {
                                     onConfirmSelection(listOf(node))
                                 }
@@ -631,7 +700,9 @@ private fun PickerBreadcrumbBar(
 private fun PickerNodeRow(
     node: StorageNode,
     allowMultiple: Boolean,
+    allowFolderSelection: Boolean,
     isSelected: Boolean,
+    onToggleSelect: () -> Unit,
     onClick: () -> Unit
 ) {
     Card(
@@ -696,16 +767,22 @@ private fun PickerNodeRow(
                 )
             }
 
-            if (allowMultiple && !node.isDirectory) {
+            if (allowMultiple && (!node.isDirectory || allowFolderSelection)) {
                 Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                    contentDescription = null,
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
-            } else if (node.isDirectory) {
-                Spacer(modifier = Modifier.width(8.dp))
+                IconButton(
+                    onClick = onToggleSelect,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            if (node.isDirectory) {
+                Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
                     contentDescription = null,

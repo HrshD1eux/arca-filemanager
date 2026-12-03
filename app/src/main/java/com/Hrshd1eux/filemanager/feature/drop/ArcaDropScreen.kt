@@ -1,5 +1,6 @@
 package com.Hrshd1eux.filemanager.feature.drop
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -95,11 +97,11 @@ import com.Hrshd1eux.filemanager.core.drop.model.DropHistoryRetention
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivingProgress
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.Hrshd1eux.filemanager.core.designsystem.VaultEmerald
 import com.Hrshd1eux.filemanager.core.drop.qr.QrCodeGenerator
 import com.Hrshd1eux.filemanager.core.storage.provider.LocalFileSystemProvider
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import com.Hrshd1eux.filemanager.feature.browser.components.DestinationPickerDialog
+import com.Hrshd1eux.filemanager.feature.picker.FilePickerActivity
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -133,7 +135,18 @@ fun ArcaDropScreen(
         }
     }
 
-    val pickFilesLauncher = rememberLauncherForActivityResult(
+    val pickInternalMultiLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val paths = result.data?.getStringArrayListExtra(FilePickerActivity.EXTRA_SELECTED_PATHS).orEmpty()
+            if (paths.isNotEmpty()) {
+                viewModel.addFilePaths(paths)
+            }
+        }
+    }
+
+    val pickExternalFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
@@ -485,7 +498,11 @@ fun ArcaDropScreen(
                         AdaptiveButtonRow(
                             primaryButton = {
                                 OutlinedButton(
-                                    onClick = { pickFilesLauncher.launch(arrayOf("*/*")) },
+                                    onClick = {
+                                        pickInternalMultiLauncher.launch(
+                                            FilePickerActivity.createInternalMultiPickIntent(context)
+                                        )
+                                    },
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -502,22 +519,38 @@ fun ArcaDropScreen(
                             },
                             secondaryButton = {
                                 OutlinedButton(
-                                    onClick = { showShareTextDialog = true },
+                                    onClick = { pickExternalFilesLauncher.launch(arrayOf("*/*")) },
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 44.dp)
                                 ) {
-                                    Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (state.sharedText.isNullOrBlank()) stringResource(R.string.drop_btn_share_text) else stringResource(R.string.drop_btn_edit_text),
+                                        text = stringResource(R.string.drop_add_from_other_apps),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         )
+
+                        OutlinedButton(
+                            onClick = { showShareTextDialog = true },
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                        ) {
+                            Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (state.sharedText.isNullOrBlank()) stringResource(R.string.drop_btn_share_text) else stringResource(R.string.drop_btn_edit_text),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
                         if (!state.sharedText.isNullOrBlank()) {
                             Surface(

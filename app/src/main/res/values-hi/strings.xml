@@ -701,5 +701,7 @@
     <string name="picker_filter_all">सभी फ़ाइलें</string>
     <string name="picker_show_all_types">सभी दिखाएँ</string>
     <string name="picker_empty_folder">यहाँ कोई मेल खाने वाली फ़ाइल नहीं है</string>
+    <string name="drop_add_from_other_apps">अन्य ऐप्स</string>
+    <string name="picker_subtitle_folders_hint">खोलने के लिए फ़ोल्डर टैप करें • एक से अधिक चुनने को चेक करें</string>
 </resources>
 

@@ -125,6 +125,15 @@ class ArcaDropServer(
         val aborted = AtomicBoolean(false)
     }
 
+    private class LegacyUploadTracker(
+        val id: String,
+        val fileName: String,
+        val totalSize: Long,
+        val startTimeMs: Long = System.currentTimeMillis()
+    ) {
+        val bytesReceived = AtomicLong(0L)
+    }
+
     @Volatile
     var isRunning: Boolean = false
         private set
@@ -142,6 +151,9 @@ class ArcaDropServer(
     private val activeConnections = AtomicInteger(0)
     private val lastActivityMs = AtomicLong(System.currentTimeMillis())
     private val chunkSessions = ConcurrentHashMap<String, ChunkedUploadSession>()
+    private val activeLegacyUploads = ConcurrentHashMap<String, LegacyUploadTracker>()
+    private val lastAggregatedProgressMs = AtomicLong(0L)
+    private val destinationLock = Any()
 
     @Synchronized
     fun start() {
@@ -219,12 +231,70 @@ class ArcaDropServer(
     private fun cleanupAllChunkSessions() {
         val sessions = chunkSessions.values.toList()
         chunkSessions.clear()
+        activeLegacyUploads.clear()
         for (session in sessions) {
             session.aborted.set(true)
             runCatching { session.channel.close() }
             runCatching { session.raf.close() }
             runCatching { session.tempFile.delete() }
         }
+        onReceivingProgress(null)
+    }
+
+    private fun emitAggregatedReceivingProgress(force: Boolean = false) {
+        val activeChunks = chunkSessions.values.filter { !it.finalized.get() && !it.aborted.get() }
+        val activeLegacy = activeLegacyUploads.values.toList()
+        val totalActive = activeChunks.size + activeLegacy.size
+        if (totalActive == 0) {
+            lastAggregatedProgressMs.set(0L)
+            onReceivingProgress(null)
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (!force) {
+            val prev = lastAggregatedProgressMs.get()
+            if (now - prev < PROGRESS_THROTTLE_MS || !lastAggregatedProgressMs.compareAndSet(prev, now)) {
+                return
+            }
+        } else {
+            lastAggregatedProgressMs.set(now)
+        }
+
+        var sumReceived = 0L
+        var sumTotal = 0L
+        var earliestStart = Long.MAX_VALUE
+        var leadName: String? = null
+
+        for (s in activeChunks) {
+            if (leadName == null) leadName = s.cleanName
+            sumTotal += s.totalSize.coerceAtLeast(0L)
+            sumReceived += s.bytesReceived.get().coerceIn(0L, s.totalSize.coerceAtLeast(0L))
+            if (s.startTimeMs < earliestStart) earliestStart = s.startTimeMs
+        }
+        for (l in activeLegacy) {
+            if (leadName == null) leadName = l.fileName
+            sumTotal += l.totalSize.coerceAtLeast(0L)
+            sumReceived += l.bytesReceived.get().coerceIn(0L, l.totalSize.coerceAtLeast(0L))
+            if (l.startTimeMs < earliestStart) earliestStart = l.startTimeMs
+        }
+
+        val displayTitle = if (totalActive == 1) {
+            leadName ?: "transfer"
+        } else {
+            "$totalActive files • ${leadName ?: "transfer"}"
+        }
+        val elapsedSec = if (earliestStart != Long.MAX_VALUE) (now - earliestStart) / 1000.0 else 0.0
+        val speed = if (elapsedSec > 0.05) (sumReceived / elapsedSec).toLong() else 0L
+
+        onReceivingProgress(
+            DropReceivingProgress(
+                fileName = displayTitle,
+                bytesReceived = sumReceived.coerceAtMost(sumTotal),
+                totalBytes = sumTotal,
+                speedBytesPerSec = speed
+            )
+        )
     }
 
     private fun startMonitorLoop(scope: CoroutineScope) {
@@ -455,7 +525,7 @@ class ArcaDropServer(
                     }
 
                     method == "GET" && path == "/download-all" -> {
-                        handleDownloadAllZip(output)
+                        handleDownloadAllZip(queryParams["ids"], output)
                         canContinueSocket = false
                     }
 
@@ -765,8 +835,18 @@ class ArcaDropServer(
         }
     }
 
-    private fun handleDownloadAllZip(output: BufferedOutputStream) {
-        val items = itemsProvider()
+    private fun handleDownloadAllZip(rawIds: String?, output: BufferedOutputStream) {
+        val allItems = itemsProvider()
+        val selectedIdSet = rawIds
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+        val items = if (selectedIdSet.isNullOrEmpty()) {
+            allItems
+        } else {
+            allItems.filter { it.id in selectedIdSet }
+        }
         if (items.isEmpty()) {
             sendSimpleResponse(output, 404, "Not Found", "No shared items")
             return
@@ -869,15 +949,7 @@ class ArcaDropServer(
                 channel = raf.channel
             )
             chunkSessions[sessionId] = session
-
-            onReceivingProgress(
-                DropReceivingProgress(
-                    fileName = cleanName,
-                    bytesReceived = 0L,
-                    totalBytes = totalSize,
-                    speedBytesPerSec = 0L
-                )
-            )
+            emitAggregatedReceivingProgress(force = true)
 
             val json = """{"uploadId":"$sessionId","chunkSize":$DEFAULT_CHUNK_SIZE_BYTES,"fileName":"${ArcaDropHtmlPortal.escapeJson(cleanName)}"}"""
             sendBytes(
@@ -944,16 +1016,7 @@ class ArcaDropServer(
                     if (flushed > 0L) {
                         onTransferProgress(0L, flushed)
                     }
-                    val elapsedSec = (now - session.startTimeMs) / 1000.0
-                    val speed = if (elapsedSec > 0.05) (totalNow / elapsedSec).toLong() else 0L
-                    onReceivingProgress(
-                        DropReceivingProgress(
-                            fileName = session.cleanName,
-                            bytesReceived = totalNow.coerceAtMost(session.totalSize),
-                            totalBytes = session.totalSize,
-                            speedBytesPerSec = speed
-                        )
-                    )
+                    emitAggregatedReceivingProgress(force = false)
                 }
             }
 
@@ -1016,11 +1079,7 @@ class ArcaDropServer(
             session.channel.close()
             session.raf.close()
 
-            val finalFile = resolveUniqueDestinationFile(session.targetDir, session.cleanName)
-            if (!session.tempFile.renameTo(finalFile)) {
-                session.tempFile.copyTo(finalFile, overwrite = true)
-                session.tempFile.delete()
-            }
+            val finalFile = moveTempToUniqueDestination(session.tempFile, session.targetDir, session.cleanName)
 
             if (context != null) {
                 runCatching {
@@ -1050,9 +1109,7 @@ class ArcaDropServer(
             onLog("Finalize error for ${session.cleanName}: ${e.message ?: "I/O error"}", true)
             sendSimpleResponse(output, 500, "Internal Server Error", "Failed to save file", keepAlive)
         } finally {
-            if (chunkSessions.isEmpty()) {
-                onReceivingProgress(null)
-            }
+            emitAggregatedReceivingProgress(force = true)
         }
     }
 
@@ -1078,9 +1135,7 @@ class ArcaDropServer(
         runCatching { session.channel.close() }
         runCatching { session.raf.close() }
         runCatching { session.tempFile.delete() }
-        if (chunkSessions.isEmpty()) {
-            onReceivingProgress(null)
-        }
+        emitAggregatedReceivingProgress(force = true)
     }
 
     private fun handleUpload(
@@ -1097,45 +1152,30 @@ class ArcaDropServer(
         }
 
         val cleanName = sanitizeUploadFilename(rawFilename)
-        val finalFile = resolveUniqueDestinationFile(targetDir, cleanName)
         val tempFile = File(targetDir, ".arca_drop_tmp_${UUID.randomUUID()}")
+        val uploadKey = UUID.randomUUID().toString()
+        val tracker = LegacyUploadTracker(id = uploadKey, fileName = cleanName, totalSize = contentLength)
+        activeLegacyUploads[uploadKey] = tracker
 
         var receivedBytes = 0L
         var pendingProgressDelta = 0L
-        val startTime = System.currentTimeMillis()
         var lastReportTime = 0L
 
         try {
-            onReceivingProgress(
-                DropReceivingProgress(
-                    fileName = cleanName,
-                    bytesReceived = 0L,
-                    totalBytes = contentLength,
-                    speedBytesPerSec = 0L
-                )
-            )
+            emitAggregatedReceivingProgress(force = true)
             FileOutputStream(tempFile).use { fos ->
                 receivedBytes = copyStreamWithLimit(input, fos, contentLength) { delta ->
-                    receivedBytes += delta
+                    val currentTotal = tracker.bytesReceived.addAndGet(delta)
                     pendingProgressDelta += delta
                     val now = System.currentTimeMillis()
                     lastActivityMs.set(now)
-                    if (now - lastReportTime >= PROGRESS_THROTTLE_MS || receivedBytes == contentLength) {
+                    if (now - lastReportTime >= PROGRESS_THROTTLE_MS || currentTotal == contentLength) {
                         lastReportTime = now
                         if (pendingProgressDelta > 0L) {
                             onTransferProgress(0L, pendingProgressDelta)
                             pendingProgressDelta = 0L
                         }
-                        val elapsedSec = (now - startTime) / 1000.0
-                        val speed = if (elapsedSec > 0.05) (receivedBytes / elapsedSec).toLong() else 0L
-                        onReceivingProgress(
-                            DropReceivingProgress(
-                                fileName = cleanName,
-                                bytesReceived = receivedBytes,
-                                totalBytes = contentLength,
-                                speedBytesPerSec = speed
-                            )
-                        )
+                        emitAggregatedReceivingProgress(force = false)
                     }
                 }
                 fos.fd.sync()
@@ -1152,10 +1192,7 @@ class ArcaDropServer(
                 return false
             }
 
-            if (!tempFile.renameTo(finalFile)) {
-                tempFile.copyTo(finalFile, overwrite = true)
-                tempFile.delete()
-            }
+            val finalFile = moveTempToUniqueDestination(tempFile, targetDir, cleanName)
 
             if (context != null) {
                 runCatching {
@@ -1185,9 +1222,19 @@ class ArcaDropServer(
             sendSimpleResponse(output, 500, "Internal Server Error", "Upload failed")
             return false
         } finally {
-            if (chunkSessions.isEmpty()) {
-                onReceivingProgress(null)
+            activeLegacyUploads.remove(uploadKey)
+            emitAggregatedReceivingProgress(force = true)
+        }
+    }
+
+    private fun moveTempToUniqueDestination(tempFile: File, targetDir: File, filename: String): File {
+        return synchronized(destinationLock) {
+            val finalFile = resolveUniqueDestinationFile(targetDir, filename)
+            if (!tempFile.renameTo(finalFile)) {
+                tempFile.copyTo(finalFile, overwrite = true)
+                tempFile.delete()
             }
+            finalFile
         }
     }
 

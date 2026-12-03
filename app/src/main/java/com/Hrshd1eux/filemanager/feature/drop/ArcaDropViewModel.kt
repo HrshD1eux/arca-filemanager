@@ -42,6 +42,13 @@ class ArcaDropViewModel @JvmOverloads constructor(
         }
     }
 
+    fun addFilePaths(paths: List<String>) {
+        if (paths.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            manager.addFilePaths(paths)
+        }
+    }
+
     fun addPickedUris(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
         val appContext = context.applicationContext

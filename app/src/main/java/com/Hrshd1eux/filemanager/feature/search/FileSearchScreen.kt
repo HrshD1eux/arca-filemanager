@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -95,13 +96,16 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.Hrshd1eux.filemanager.R
 import com.Hrshd1eux.filemanager.core.designsystem.FolderYellow
 import com.Hrshd1eux.filemanager.core.designsystem.SelectionHaptics
+import com.Hrshd1eux.filemanager.core.drop.server.ArcaDropManager
 import com.Hrshd1eux.filemanager.core.search.model.CategoryFilter
 import com.Hrshd1eux.filemanager.core.search.model.DateFilter
 import com.Hrshd1eux.filemanager.core.search.model.FileTypeScope
@@ -134,6 +138,7 @@ fun FileSearchScreen(
     onNavigateBack: () -> Unit,
     onNavigateToDirectory: (path: String) -> Unit,
     onNavigateToVault: () -> Unit = {},
+    onNavigateToArcaDrop: (receiveDir: String?, autoStart: Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     viewModel: FileSearchViewModel = viewModel()
 ) {
@@ -287,6 +292,22 @@ fun FileSearchScreen(
                                     onClick = {
                                         showSelectionOverflowMenu = false
                                         showMoveDestinationPicker = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_send_arca_drop)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Wifi,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        showSelectionOverflowMenu = false
+                                        ArcaDropManager.getInstance().addStorageNodes(selectedNodes.toList())
+                                        viewModel.clearSelection()
+                                        onNavigateToArcaDrop(null, true)
                                     }
                                 )
                                 DropdownMenuItem(

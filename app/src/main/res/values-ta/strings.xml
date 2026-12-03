@@ -701,5 +701,7 @@
     <string name="picker_filter_all">அனைத்துக் கோப்புகள்</string>
     <string name="picker_show_all_types">அனைத்தையும் காட்டு</string>
     <string name="picker_empty_folder">பொருந்தும் கோப்புகள் எதுவும் இல்லை</string>
+    <string name="drop_add_from_other_apps">பிற பயன்பாடுகள்</string>
+    <string name="picker_subtitle_folders_hint">திறக்க கோப்புறையைத் தட்டவும் • பலவற்றைத் தேர்ந்தெடுக்கவும்</string>
 </resources>
 
