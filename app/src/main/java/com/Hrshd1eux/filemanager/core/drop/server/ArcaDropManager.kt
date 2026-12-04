@@ -249,6 +249,27 @@ class ArcaDropManager private constructor() {
         }
     }
 
+    @Volatile
+    private var activeServer: ArcaDropServer? = null
+
+    internal fun attachServer(server: ArcaDropServer) {
+        activeServer = server
+    }
+
+    internal fun detachServer(server: ArcaDropServer?) {
+        if (server == null || activeServer === server) {
+            activeServer = null
+        }
+    }
+
+    fun cancelReceivingUpload(uploadId: String) {
+        activeServer?.cancelUpload(uploadId)
+    }
+
+    fun cancelAllReceivingUploads() {
+        activeServer?.cancelAllActiveUploads()
+    }
+
     internal fun onServerStarted(port: Int, pin: String, ipAddress: String?) {
         _state.update {
             it.copy(
@@ -264,9 +285,16 @@ class ArcaDropManager private constructor() {
         _state.update { it.copy(ipAddress = ipAddress) }
     }
 
-    internal fun onFileReceived(name: String, savedPath: String, sizeBytes: Long) {
+    internal fun onFileReceived(name: String, savedPath: String, sizeBytes: Long, durationMs: Long = 0L) {
+        val avgSpeed = if (durationMs > 0L && sizeBytes > 0L) (sizeBytes * 1000.0 / durationMs).toLong() else 0L
         _state.update { current ->
-            val entry = DropReceivedFile(name = name, savedPath = savedPath, sizeBytes = sizeBytes)
+            val entry = DropReceivedFile(
+                name = name,
+                savedPath = savedPath,
+                sizeBytes = sizeBytes,
+                durationMs = durationMs,
+                avgSpeedBytesPerSec = avgSpeed
+            )
             current.copy(receivedFiles = listOf(entry) + current.receivedFiles)
         }
     }

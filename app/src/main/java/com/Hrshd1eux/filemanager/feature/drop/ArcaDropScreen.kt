@@ -94,7 +94,9 @@ import com.Hrshd1eux.filemanager.R
 import com.Hrshd1eux.filemanager.core.designsystem.AdaptiveButtonRow
 import com.Hrshd1eux.filemanager.core.designsystem.VaultEmerald
 import com.Hrshd1eux.filemanager.core.drop.model.DropHistoryRetention
+import com.Hrshd1eux.filemanager.core.drop.model.DropReceivingFileProgress
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivingProgress
+import com.Hrshd1eux.filemanager.core.drop.model.formatDropDurationMs
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.Hrshd1eux.filemanager.core.drop.qr.QrCodeGenerator
@@ -410,7 +412,11 @@ fun ArcaDropScreen(
             val activeReceiving = state.activeReceiving
             if (activeReceiving != null) {
                 item(key = "active_receiving_progress") {
-                    ArcaDropReceivingCard(receiving = activeReceiving)
+                    ArcaDropReceivingCard(
+                        receiving = activeReceiving,
+                        onCancelUpload = { uploadId -> viewModel.cancelReceivingUpload(uploadId) },
+                        onCancelAll = { viewModel.cancelAllReceivingUploads() }
+                    )
                 }
             }
 
@@ -676,8 +682,18 @@ fun ArcaDropScreen(
                             }
 
                             state.receivedFiles.take(15).forEach { received ->
+                                val timingSuffix = if (received.durationMs > 0L) {
+                                    val speedPart = if (received.avgSpeedBytesPerSec > 0L) {
+                                        " • ${FileFormatter.formatFileSize(received.avgSpeedBytesPerSec)}/s"
+                                    } else {
+                                        ""
+                                    }
+                                    " • in ${formatDropDurationMs(received.durationMs)}$speedPart"
+                                } else {
+                                    ""
+                                }
                                 Text(
-                                    text = "• ${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)})",
+                                    text = "• ${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)}$timingSuffix)",
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1091,9 +1107,30 @@ private fun copyToClipboard(context: Context, label: String, text: String) {
     Toast.makeText(context, context.getString(R.string.drop_link_copied), Toast.LENGTH_SHORT).show()
 }
 
+private fun formatDropLiveElapsed(elapsedMs: Long): String {
+    val clamped = elapsedMs.coerceAtLeast(0L)
+    if (clamped < 60_000L) {
+        return String.format(Locale.US, "%.1fs", clamped / 1000.0)
+    }
+    val totalSec = clamped / 1000L
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return "${mins}m ${secs}s"
+}
+
+private fun formatDropEta(etaMs: Long?): String {
+    if (etaMs == null || etaMs <= 0L) return ""
+    val secs = ((etaMs + 999L) / 1000L).coerceAtLeast(1L)
+    if (secs < 60L) return "~${secs}s left"
+    val mins = secs / 60L
+    return "~${mins}m ${secs % 60L}s left"
+}
+
 @Composable
 private fun ArcaDropReceivingCard(
     receiving: DropReceivingProgress,
+    onCancelUpload: (String) -> Unit,
+    onCancelAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -1145,7 +1182,7 @@ private fun ArcaDropReceivingCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.primary,
@@ -1156,6 +1193,22 @@ private fun ArcaDropReceivingCard(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                TextButton(
+                    onClick = onCancelAll,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1189,16 +1242,9 @@ private fun ArcaDropReceivingCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${FileFormatter.formatFileSize(receiving.bytesRemaining)} left",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                     if (receiving.speedBytesPerSec > 0) {
                         Text(
-                            text = "• ${FileFormatter.formatFileSize(receiving.speedBytesPerSec)}/s",
+                            text = "${FileFormatter.formatFileSize(receiving.speedBytesPerSec)}/s",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
@@ -1206,7 +1252,144 @@ private fun ArcaDropReceivingCard(
                             softWrap = false
                         )
                     }
+                    if (receiving.elapsedMs > 0) {
+                        Text(
+                            text = "• ${formatDropLiveElapsed(receiving.elapsedMs)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    val etaText = formatDropEta(receiving.etaMs)
+                    if (etaText.isNotEmpty()) {
+                        Text(
+                            text = "• $etaText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    } else {
+                        Text(
+                            text = "• ${FileFormatter.formatFileSize(receiving.bytesRemaining)} left",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
+            }
+
+            if (receiving.activeFiles.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    receiving.activeFiles.forEach { file ->
+                        ArcaDropReceivingFileRow(
+                            file = file,
+                            onCancel = { onCancelUpload(file.uploadId) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArcaDropReceivingFileRow(
+    file: DropReceivingFileProgress,
+    onCancel: () -> Unit
+) {
+    val pct = if (file.totalBytes > 0L) {
+        ((file.bytesReceived * 100L) / file.totalBytes).toInt().coerceIn(0, 100)
+    } else {
+        0
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = file.fileName,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "$pct%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                if (file.canCancel) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    IconButton(
+                        onClick = onCancel,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = stringResource(R.string.action_cancel),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            LinearProgressIndicator(
+                progress = { (pct / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${FileFormatter.formatFileSize(file.bytesReceived)} / ${FileFormatter.formatFileSize(file.totalBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                val speedPart = if (file.speedBytesPerSec > 0L) {
+                    "${FileFormatter.formatFileSize(file.speedBytesPerSec)}/s"
+                } else {
+                    "Starting..."
+                }
+                val elapsedPart = if (file.elapsedMs > 0L) " • ${formatDropLiveElapsed(file.elapsedMs)}" else ""
+                val etaStr = formatDropEta(file.etaMs)
+                val etaPart = if (etaStr.isNotEmpty()) " • $etaStr" else ""
+                Text(
+                    text = "$speedPart$elapsedPart$etaPart",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

@@ -388,13 +388,30 @@ object ArcaDropHtmlPortal {
       margin-top: 12px;
       display: none;
       flex-direction: column;
-      gap: 6px;
+      gap: 10px;
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .progress-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .progress-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
     }
     .progress-track {
       height: 8px;
       width: 100%;
       border-radius: 999px;
-      background: var(--surface-alt);
+      background: #E2E8F0;
       overflow: hidden;
     }
     .progress-fill {
@@ -403,6 +420,89 @@ object ArcaDropHtmlPortal {
       background: var(--accent);
       transition: width 0.1s linear;
     }
+    .progress-fill.done { background: var(--success); }
+    .progress-fill.cancelled { background: #D97706; }
+    .progress-fill.failed { background: #DC2626; }
+    .transfer-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .transfer-row {
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .transfer-row-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .transfer-row-title {
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-word;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .transfer-row-size {
+      font-size: 0.76rem;
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .transfer-row-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+    }
+    .status-pill.active { background: var(--accent-soft); color: var(--accent); }
+    .status-pill.done { background: #DCFCE7; color: #15803D; }
+    .status-pill.cancelled { background: #FEF3C7; color: #B45309; }
+    .status-pill.failed { background: #FEE2E2; color: #B91C1C; }
+    .btn-cancel-sm {
+      padding: 4px 10px;
+      border-radius: 7px;
+      border: 1px solid #FECACA;
+      background: #FEF2F2;
+      color: #DC2626;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-cancel-sm:hover { background: #FEE2E2; }
+    .btn-clear-sm {
+      padding: 4px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      color: var(--text);
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-clear-sm:hover { background: var(--surface-alt); }
     .text-send-row {
       margin-top: 14px;
       display: flex;
@@ -632,13 +732,18 @@ object ArcaDropHtmlPortal {
       </div>
 
       <div id="progressWrap" class="progress-wrap">
-        <div class="section-head" style="margin-bottom:0">
-          <span id="progressLabel" style="font-size:0.84rem;font-weight:600;">Uploading…</span>
-          <span id="progressSpeed" style="font-size:0.82rem;color:var(--muted);">0%</span>
+        <div class="progress-head">
+          <span id="progressLabel" style="font-size:0.86rem;font-weight:700;">Uploading…</span>
+          <div class="progress-actions">
+            <span id="progressSpeed" style="font-size:0.8rem;color:var(--muted);">0%</span>
+            <button id="uploadCancelAllBtn" type="button" class="btn-cancel-sm" onclick="cancelAllUploads()">Cancel All</button>
+            <button id="uploadClearBtn" type="button" class="btn-clear-sm" style="display:none;" onclick="clearUploadWrap()">Clear</button>
+          </div>
         </div>
         <div class="progress-track">
           <div id="progressFill" class="progress-fill"></div>
         </div>
+        <div id="uploadFileList" class="transfer-list"></div>
       </div>
 
       <form class="text-send-row" onsubmit="return sendTextToPhone(event)">
@@ -660,13 +765,18 @@ object ArcaDropHtmlPortal {
       </div>
 
       <div id="dlProgressWrap" class="progress-wrap" style="margin-bottom:14px;">
-        <div class="section-head" style="margin-bottom:0">
-          <span id="dlProgressLabel" style="font-size:0.84rem;font-weight:600;">Downloading…</span>
-          <span id="dlProgressSpeed" style="font-size:0.82rem;color:var(--muted);">0%</span>
+        <div class="progress-head">
+          <span id="dlProgressLabel" style="font-size:0.86rem;font-weight:700;">Downloading…</span>
+          <div class="progress-actions">
+            <span id="dlProgressSpeed" style="font-size:0.8rem;color:var(--muted);">0%</span>
+            <button id="dlCancelAllBtn" type="button" class="btn-cancel-sm" onclick="cancelAllDownloads()">Cancel All</button>
+            <button id="dlClearBtn" type="button" class="btn-clear-sm" style="display:none;" onclick="clearDownloadWrap()">Clear</button>
+          </div>
         </div>
         <div class="progress-track">
           <div id="dlProgressFill" class="progress-fill"></div>
         </div>
+        <div id="dlFileList" class="transfer-list"></div>
       </div>
 
       <div id="filesGrid" class="grid"></div>
@@ -923,6 +1033,140 @@ object ArcaDropHtmlPortal {
       };
     }
 
+    function formatBytes(bytes) {
+      const b = Math.max(0, Number(bytes) || 0);
+      if (b < 1024) return b.toFixed(0) + ' B';
+      if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+      if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
+      return (b / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function formatSpeed(bps) {
+      if (!bps || bps <= 0) return '0 B/s';
+      return formatBytes(bps) + '/s';
+    }
+
+    function formatDurationMs(ms) {
+      const totalMs = Math.max(0, Math.round(ms));
+      const secs = Math.floor(totalMs / 1000);
+      const remMs = totalMs % 1000;
+      const msStr = String(remMs).padStart(3, '0');
+      if (secs < 60) return secs + 's ' + msStr + 'ms';
+      const mins = Math.floor(secs / 60);
+      return mins + 'm ' + (secs % 60) + 's ' + msStr + 'ms';
+    }
+
+    function formatElapsedLive(ms) {
+      const clamped = Math.max(0, ms);
+      if (clamped < 60000) return (clamped / 1000).toFixed(1) + 's';
+      const totalSec = Math.floor(clamped / 1000);
+      return Math.floor(totalSec / 60) + 'm ' + (totalSec % 60) + 's';
+    }
+
+    function formatEtaSec(remBytes, bps) {
+      if (!bps || bps <= 0 || remBytes <= 0) return '';
+      const sec = Math.max(1, Math.ceil(remBytes / bps));
+      if (sec < 60) return '~' + sec + 's left';
+      return '~' + Math.floor(sec / 60) + 'm ' + (sec % 60) + 's left';
+    }
+
+    let nextTransferUid = 1;
+    function makeUid(prefix) {
+      return prefix + '-' + (nextTransferUid++);
+    }
+
+    function ensureTransferRow(listEl, prefix, task, onCancel) {
+      const rowId = prefix + '-row-' + task.uid;
+      let row = document.getElementById(rowId);
+      if (row) return;
+      row = document.createElement('div');
+      row.id = rowId;
+      row.className = 'transfer-row';
+      row.innerHTML =
+        '<div class="transfer-row-head">' +
+          '<div class="transfer-row-title">' +
+            '<span class="transfer-row-name">' + esc(task.name) + '</span>' +
+            '<span class="transfer-row-size">(' + esc(formatBytes(task.total)) + ')</span>' +
+            '<span class="status-pill active" id="' + prefix + '-pill-' + task.uid + '">Queued</span>' +
+          '</div>' +
+          '<button type="button" class="btn-cancel-sm" id="' + prefix + '-cancel-' + task.uid + '">Cancel</button>' +
+        '</div>' +
+        '<div class="progress-track">' +
+          '<div class="progress-fill" id="' + prefix + '-fill-' + task.uid + '"></div>' +
+        '</div>' +
+        '<div class="transfer-row-meta">' +
+          '<span id="' + prefix + '-left-' + task.uid + '"></span>' +
+          '<span id="' + prefix + '-right-' + task.uid + '"></span>' +
+        '</div>';
+      const btn = row.querySelector('#' + prefix + '-cancel-' + task.uid);
+      if (btn) {
+        btn.onclick = () => onCancel(task.uid);
+      }
+      listEl.appendChild(row);
+    }
+
+    function updateTransferRow(prefix, task, doneWord, now) {
+      const pill = document.getElementById(prefix + '-pill-' + task.uid);
+      const fill = document.getElementById(prefix + '-fill-' + task.uid);
+      const left = document.getElementById(prefix + '-left-' + task.uid);
+      const right = document.getElementById(prefix + '-right-' + task.uid);
+      const cancelBtn = document.getElementById(prefix + '-cancel-' + task.uid);
+      if (!pill || !fill || !left || !right) return;
+
+      const total = Math.max(task.total || 0, 1);
+      const loaded = Math.min(total, Math.max(task.loaded || 0, 0));
+      const pct = task.status === 'done' ? 100 : Math.min(100, Math.round((loaded * 100) / total));
+      const startRef = task.startedAt || now;
+      const endRef = task.endedAt || now;
+      const elapsedMs = Math.max(0, endRef - startRef);
+      const elapsedSec = Math.max(elapsedMs / 1000, 0.05);
+      const avgBps = (task.status === 'done' ? (task.total || loaded) : loaded) / elapsedSec;
+
+      if (task.status === 'done') {
+        pill.className = 'status-pill done';
+        pill.textContent = doneWord + ' in ' + formatDurationMs(elapsedMs);
+        fill.className = 'progress-fill done';
+        fill.style.width = '100%';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        left.textContent = formatBytes(task.total) + ' • Avg ' + formatSpeed(avgBps);
+        right.textContent = '100% • ' + formatDurationMs(elapsedMs);
+      } else if (task.status === 'cancelled') {
+        pill.className = 'status-pill cancelled';
+        pill.textContent = 'Cancelled';
+        fill.className = 'progress-fill cancelled';
+        fill.style.width = pct + '%';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        left.textContent = formatBytes(loaded) + ' / ' + formatBytes(task.total);
+        right.textContent = pct + '% • Stopped at ' + formatDurationMs(elapsedMs);
+      } else if (task.status === 'failed') {
+        pill.className = 'status-pill failed';
+        pill.textContent = 'Failed';
+        fill.className = 'progress-fill failed';
+        fill.style.width = pct + '%';
+        if (cancelBtn) cancelBtn.style.display = 'none';
+        left.textContent = formatBytes(loaded) + ' / ' + formatBytes(task.total);
+        right.textContent = (task.errorText || 'Transfer error') + ' • ' + formatDurationMs(elapsedMs);
+      } else if (task.status === 'queued') {
+        pill.className = 'status-pill active';
+        pill.textContent = 'Queued';
+        fill.className = 'progress-fill';
+        fill.style.width = '0%';
+        if (cancelBtn) cancelBtn.style.display = 'inline-block';
+        left.textContent = '0 B / ' + formatBytes(task.total);
+        right.textContent = 'Waiting for slot…';
+      } else {
+        pill.className = 'status-pill active';
+        pill.textContent = pct + '%';
+        fill.className = 'progress-fill';
+        fill.style.width = pct + '%';
+        if (cancelBtn) cancelBtn.style.display = 'inline-block';
+        const remBytes = Math.max(0, total - loaded);
+        const eta = formatEtaSec(remBytes, avgBps);
+        left.textContent = formatBytes(loaded) + ' / ' + formatBytes(task.total);
+        right.textContent = formatSpeed(avgBps) + ' • ' + formatElapsedLive(elapsedMs) + (eta ? (' • ' + eta) : '');
+      }
+    }
+
     let saveQueuePromise = Promise.resolve();
     function enqueueBrowserSave(blobOrUrl, fileName, isObjectUrl) {
       saveQueuePromise = saveQueuePromise.then(() => new Promise(resolve => {
@@ -939,12 +1183,17 @@ object ArcaDropHtmlPortal {
       return saveQueuePromise;
     }
 
-    function triggerDirectDownloadIframe(url) {
+    function triggerDirectDownloadIframe(url, task) {
       const iframe = document.createElement('iframe');
       iframe.style.display = 'none';
       iframe.src = url;
       document.body.appendChild(iframe);
-      setTimeout(() => iframe.remove(), 60000);
+      if (task && Array.isArray(task.iframes)) {
+        task.iframes.push(iframe);
+      }
+      setTimeout(() => {
+        try { iframe.remove(); } catch (_) {}
+      }, 60000);
     }
 
     async function ensureNestedFileWritable(rootDirHandle, relativePath, fallbackName) {
@@ -962,26 +1211,33 @@ object ArcaDropHtmlPortal {
       return await fh.createWritable();
     }
 
-    async function fetchItemToWritableOrBlob(item, writable, onDeltaBytes, streamSem) {
+    async function fetchItemToWritableOrBlob(item, writable, onDeltaBytes, streamSem, task) {
       const url = '/file/' + encodeURIComponent(item.id) + '?pin=' + encodeURIComponent(PIN);
       const total = Math.max(item.size || 0, 0);
+      const signal = task.abortController.signal;
+
+      if (task.cancelled) throw new DOMException('Cancelled', 'AbortError');
 
       if (total <= CHUNK_THRESHOLD_BYTES) {
         await streamSem.acquire();
         try {
-          const res = await fetch(url, { headers: { 'X-Arca-Drop-Pin': PIN } });
+          if (task.cancelled) throw new DOMException('Cancelled', 'AbortError');
+          const res = await fetch(url, { headers: { 'X-Arca-Drop-Pin': PIN }, signal });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const buf = await res.arrayBuffer();
+          if (task.cancelled) throw new DOMException('Cancelled', 'AbortError');
           onDeltaBytes(buf.byteLength);
           if (writable) {
             await writable.write({ type: 'write', position: 0, data: buf });
             await writable.close();
+            task.writable = null;
             return null;
           }
           return new Blob([buf], { type: item.mime || 'application/octet-stream' });
         } catch (err) {
           if (writable) {
             try { await writable.abort(); } catch (__) {}
+            task.writable = null;
           }
           throw err;
         } finally {
@@ -998,19 +1254,23 @@ object ArcaDropHtmlPortal {
 
       async function chunkWorker() {
         while (true) {
+          if (task.cancelled) break;
           const idx = cursor++;
           if (idx >= chunks.length) break;
           const part = chunks[idx];
           await streamSem.acquire();
           try {
+            if (task.cancelled) break;
             const res = await fetch(url, {
               headers: {
                 'Range': 'bytes=' + part.start + '-' + part.end,
                 'X-Arca-Drop-Pin': PIN
-              }
+              },
+              signal
             });
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const buf = await res.arrayBuffer();
+            if (task.cancelled) throw new DOMException('Cancelled', 'AbortError');
             if (writable) {
               await writable.write({ type: 'write', position: part.start, data: buf });
             } else {
@@ -1026,16 +1286,155 @@ object ArcaDropHtmlPortal {
       const workerCount = Math.min(PARALLEL_WORKERS, chunks.length);
       try {
         await Promise.all(Array.from({ length: workerCount }, () => chunkWorker()));
+        if (task.cancelled) throw new DOMException('Cancelled', 'AbortError');
         if (writable) {
           await writable.close();
+          task.writable = null;
           return null;
         }
         return new Blob(memoryParts, { type: item.mime || 'application/octet-stream' });
       } catch (err) {
         if (writable) {
           try { await writable.abort(); } catch (__) {}
+          task.writable = null;
         }
         throw err;
+      }
+    }
+
+    const DOWNLOAD_TASKS = [];
+    let downloadBatchStartedAt = 0;
+    let downloadBatchEndedAt = 0;
+    let downloadTicker = null;
+    const downloadStreamSem = createSemaphore(PARALLEL_WORKERS);
+
+    function startDownloadTicker() {
+      if (downloadTicker) return;
+      downloadTicker = setInterval(() => {
+        const hasActive = DOWNLOAD_TASKS.some(t => t.status === 'queued' || t.status === 'active');
+        refreshDownloadUi();
+        if (!hasActive) {
+          clearInterval(downloadTicker);
+          downloadTicker = null;
+        }
+      }, 250);
+    }
+
+    function clearDownloadWrap() {
+      if (DOWNLOAD_TASKS.some(t => t.status === 'queued' || t.status === 'active')) return;
+      DOWNLOAD_TASKS.length = 0;
+      downloadBatchStartedAt = 0;
+      downloadBatchEndedAt = 0;
+      const wrap = document.getElementById('dlProgressWrap');
+      const list = document.getElementById('dlFileList');
+      const fill = document.getElementById('dlProgressFill');
+      if (list) list.innerHTML = '';
+      if (fill) {
+        fill.style.width = '0%';
+        fill.className = 'progress-fill';
+      }
+      if (wrap) wrap.style.display = 'none';
+    }
+
+    async function cancelDownloadTask(uid) {
+      const task = DOWNLOAD_TASKS.find(t => t.uid === uid);
+      if (!task || (task.status !== 'queued' && task.status !== 'active')) return;
+      task.cancelled = true;
+      task.status = 'cancelled';
+      task.endedAt = performance.now();
+      try { task.abortController.abort(); } catch (_) {}
+      if (task.writable) {
+        try { await task.writable.abort(); } catch (_) {}
+        task.writable = null;
+      }
+      if (Array.isArray(task.iframes)) {
+        for (const frame of task.iframes) {
+          try {
+            frame.src = 'about:blank';
+            frame.remove();
+          } catch (_) {}
+        }
+        task.iframes.length = 0;
+      }
+      refreshDownloadUi();
+    }
+
+    async function cancelAllDownloads() {
+      const targets = DOWNLOAD_TASKS.filter(t => t.status === 'queued' || t.status === 'active');
+      await Promise.all(targets.map(t => cancelDownloadTask(t.uid)));
+      showToast('Cancelled downloads');
+    }
+
+    function refreshDownloadUi() {
+      const wrap = document.getElementById('dlProgressWrap');
+      const fill = document.getElementById('dlProgressFill');
+      const label = document.getElementById('dlProgressLabel');
+      const speed = document.getElementById('dlProgressSpeed');
+      const listEl = document.getElementById('dlFileList');
+      const cancelAllBtn = document.getElementById('dlCancelAllBtn');
+      const clearBtn = document.getElementById('dlClearBtn');
+      if (!wrap || !fill || !label || !speed || !listEl) return;
+      if (!DOWNLOAD_TASKS.length) {
+        wrap.style.display = 'none';
+        return;
+      }
+
+      wrap.style.display = 'flex';
+      const now = performance.now();
+      let totalBytes = 0;
+      let loadedBytes = 0;
+      let doneCount = 0;
+      let cancelledCount = 0;
+      let failedCount = 0;
+      let activeCount = 0;
+
+      for (const task of DOWNLOAD_TASKS) {
+        ensureTransferRow(listEl, 'dl', task, cancelDownloadTask);
+        updateTransferRow('dl', task, 'Saved', now);
+        totalBytes += Math.max(task.total || 0, 1);
+        loadedBytes += Math.min(Math.max(task.total || 0, 1), Math.max(task.loaded || 0, 0));
+        if (task.status === 'done') doneCount++;
+        else if (task.status === 'cancelled') cancelledCount++;
+        else if (task.status === 'failed') failedCount++;
+        else activeCount++;
+      }
+
+      const settledCount = doneCount + cancelledCount + failedCount;
+      const pct = totalBytes > 0 ? Math.min(100, Math.round((loadedBytes * 100) / totalBytes)) : 0;
+
+      if (activeCount > 0) {
+        downloadBatchEndedAt = 0;
+        const batchElapsedMs = Math.max(1, now - (downloadBatchStartedAt || now));
+        const bps = loadedBytes / Math.max(batchElapsedMs / 1000, 0.05);
+        const eta = formatEtaSec(Math.max(0, totalBytes - loadedBytes), bps);
+        fill.className = 'progress-fill';
+        fill.style.width = pct + '%';
+        label.textContent = DOWNLOAD_TASKS.length === 1
+          ? ('Downloading (' + PARALLEL_WORKERS + ' streams): ' + DOWNLOAD_TASKS[0].name)
+          : ('Downloading ' + DOWNLOAD_TASKS.length + ' files (' + settledCount + '/' + DOWNLOAD_TASKS.length + ' • ' + PARALLEL_WORKERS + ' streams)');
+        speed.textContent = pct + '% • ' + formatSpeed(bps) + ' • ' + formatElapsedLive(batchElapsedMs) + (eta ? (' • ' + eta) : '');
+        if (cancelAllBtn) cancelAllBtn.style.display = 'inline-block';
+        if (clearBtn) clearBtn.style.display = 'none';
+      } else {
+        if (!downloadBatchEndedAt) downloadBatchEndedAt = now;
+        const batchElapsedMs = Math.max(1, downloadBatchEndedAt - (downloadBatchStartedAt || now));
+        const avgBps = loadedBytes / Math.max(batchElapsedMs / 1000, 0.001);
+        fill.style.width = (doneCount === DOWNLOAD_TASKS.length ? 100 : pct) + '%';
+        if (cancelAllBtn) cancelAllBtn.style.display = 'none';
+        if (clearBtn) clearBtn.style.display = 'inline-block';
+        if (cancelledCount > 0 && doneCount === 0 && failedCount === 0) {
+          fill.className = 'progress-fill cancelled';
+          label.textContent = 'Cancelled ' + cancelledCount + (cancelledCount === 1 ? ' download' : ' downloads');
+          speed.textContent = 'Stopped at ' + formatDurationMs(batchElapsedMs);
+        } else if (failedCount > 0 || cancelledCount > 0) {
+          fill.className = doneCount > 0 ? 'progress-fill done' : 'progress-fill failed';
+          label.textContent = 'Saved ' + doneCount + ' of ' + DOWNLOAD_TASKS.length + ' in ' + formatDurationMs(batchElapsedMs);
+          speed.textContent = 'Avg ' + formatSpeed(avgBps);
+        } else {
+          fill.className = 'progress-fill done';
+          label.textContent = 'Saved ' + doneCount + (doneCount === 1 ? ' file' : ' files') + ' in ' + formatDurationMs(batchElapsedMs);
+          speed.textContent = '100% • Avg ' + formatSpeed(avgBps);
+        }
       }
     }
 
@@ -1052,11 +1451,6 @@ object ArcaDropHtmlPortal {
       }
 
       e.preventDefault();
-      const wrap = document.getElementById('dlProgressWrap');
-      const fill = document.getElementById('dlProgressFill');
-      const label = document.getElementById('dlProgressLabel');
-      const speed = document.getElementById('dlProgressSpeed');
-
       let writable = null;
       try {
         if (hasSavePicker) {
@@ -1072,35 +1466,58 @@ object ArcaDropHtmlPortal {
         }
       }
 
-      wrap.style.display = 'flex';
-      label.textContent = 'Downloading (' + PARALLEL_WORKERS + ' streams): ' + item.name;
-      fill.style.width = '0%';
-      speed.textContent = '0%';
-
-      let completedBytes = 0;
-      const startTime = performance.now();
-      const total = Math.max(item.size, 1);
-      const streamSem = createSemaphore(PARALLEL_WORKERS);
+      const hasActive = DOWNLOAD_TASKS.some(t => t.status === 'queued' || t.status === 'active');
+      if (!hasActive) {
+        clearDownloadWrap();
+        downloadBatchStartedAt = performance.now();
+      }
+      const task = {
+        uid: makeUid('dl'),
+        item,
+        name: item.name,
+        total: Math.max(item.size || 0, 1),
+        loaded: 0,
+        status: 'active',
+        startedAt: performance.now(),
+        endedAt: 0,
+        abortController: new AbortController(),
+        writable,
+        iframes: [],
+        cancelled: false,
+        errorText: ''
+      };
+      DOWNLOAD_TASKS.push(task);
+      refreshDownloadUi();
+      startDownloadTicker();
 
       try {
         const blob = await fetchItemToWritableOrBlob(item, writable, (delta) => {
-          completedBytes += delta;
-          const pct = Math.min(100, Math.round((completedBytes * 100) / total));
-          const elapsedSec = Math.max((performance.now() - startTime) / 1000, 0.05);
-          const mbps = (completedBytes / (1024 * 1024)) / elapsedSec;
-          fill.style.width = pct + '%';
-          speed.textContent = pct + '% • ' + mbps.toFixed(1) + ' MB/s';
-        }, streamSem);
+          if (task.cancelled) return;
+          task.loaded += delta;
+          refreshDownloadUi();
+        }, downloadStreamSem, task);
+        if (task.cancelled) return false;
         if (blob) {
           await enqueueBrowserSave(blob, item.name, false);
         }
-        fill.style.width = '100%';
-        showToast('Downloaded ' + item.name);
-      } catch (_) {
-        showToast('Parallel download failed — using direct stream');
-        window.location.href = '/file/' + encodeURIComponent(item.id) + '?pin=' + encodeURIComponent(PIN);
-      } finally {
-        setTimeout(() => { wrap.style.display = 'none'; fill.style.width = '0%'; }, 1600);
+        task.loaded = task.total;
+        task.status = 'done';
+        task.endedAt = performance.now();
+        refreshDownloadUi();
+        showToast('Saved ' + item.name + ' in ' + formatDurationMs(task.endedAt - task.startedAt));
+      } catch (err) {
+        if (task.cancelled || (err && err.name === 'AbortError')) {
+          task.status = 'cancelled';
+          task.endedAt = task.endedAt || performance.now();
+          refreshDownloadUi();
+        } else {
+          task.status = 'failed';
+          task.endedAt = performance.now();
+          task.errorText = (err && err.message) ? err.message : 'Failed';
+          refreshDownloadUi();
+          showToast('Parallel download failed — using direct stream');
+          window.location.href = '/file/' + encodeURIComponent(item.id) + '?pin=' + encodeURIComponent(PIN);
+        }
       }
       return false;
     }
@@ -1119,11 +1536,6 @@ object ArcaDropHtmlPortal {
         return;
       }
 
-      const wrap = document.getElementById('dlProgressWrap');
-      const fill = document.getElementById('dlProgressFill');
-      const label = document.getElementById('dlProgressLabel');
-      const speed = document.getElementById('dlProgressSpeed');
-
       let dirHandle = null;
       if (typeof window.showDirectoryPicker === 'function') {
         try {
@@ -1136,123 +1548,301 @@ object ArcaDropHtmlPortal {
 
       const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
       const maxRamBlobBytes = isMobile ? (64 * 1024 * 1024) : (256 * 1024 * 1024);
-      const streamableTargets = [];
-      const oversizedNativeTargets = [];
+      const streamablePairs = [];
+      const oversizedPairs = [];
+
+      const hasActive = DOWNLOAD_TASKS.some(t => t.status === 'queued' || t.status === 'active');
+      if (!hasActive) {
+        clearDownloadWrap();
+        downloadBatchStartedAt = performance.now();
+      }
 
       for (const item of targets) {
+        const task = {
+          uid: makeUid('dl'),
+          item,
+          name: item.name,
+          total: Math.max(item.size || 0, 1),
+          loaded: 0,
+          status: 'queued',
+          startedAt: 0,
+          endedAt: 0,
+          abortController: new AbortController(),
+          writable: null,
+          iframes: [],
+          cancelled: false,
+          errorText: ''
+        };
+        DOWNLOAD_TASKS.push(task);
         if (dirHandle || item.size <= maxRamBlobBytes) {
-          streamableTargets.push(item);
+          streamablePairs.push({ item, task });
         } else {
-          oversizedNativeTargets.push(item);
+          oversizedPairs.push({ item, task });
         }
       }
 
-      wrap.style.display = 'flex';
-      fill.style.width = '0%';
-      speed.textContent = '0%';
-
-      const totalBytes = Math.max(streamableTargets.reduce((sum, i) => sum + Math.max(i.size || 0, 1), 0), 1);
-      let completedBytes = 0;
-      let doneFiles = 0;
-      const startTime = performance.now();
-      const streamSem = createSemaphore(PARALLEL_WORKERS);
-
-      function updateMultiDlUi() {
-        const pct = Math.min(100, Math.round((completedBytes * 100) / totalBytes));
-        const elapsedSec = Math.max((performance.now() - startTime) / 1000, 0.05);
-        const mbps = (completedBytes / (1024 * 1024)) / elapsedSec;
-        label.textContent = 'Downloading ' + targets.length + ' files (' + doneFiles + '/' + targets.length + ' • ' + PARALLEL_WORKERS + ' streams)';
-        fill.style.width = pct + '%';
-        speed.textContent = pct + '% • ' + mbps.toFixed(1) + ' MB/s';
-      }
-      updateMultiDlUi();
+      refreshDownloadUi();
+      startDownloadTicker();
 
       let fileCursor = 0;
-      let failedCount = 0;
       const fileWorkerLimit = dirHandle
-        ? Math.min(PARALLEL_WORKERS, streamableTargets.length)
-        : Math.min(MAX_CONCURRENT_BLOB_DOWNLOADS, streamableTargets.length);
+        ? Math.min(PARALLEL_WORKERS, streamablePairs.length)
+        : Math.min(MAX_CONCURRENT_BLOB_DOWNLOADS, streamablePairs.length);
 
       async function fileWorker() {
         while (true) {
           const idx = fileCursor++;
-          if (idx >= streamableTargets.length) break;
-          const item = streamableTargets[idx];
+          if (idx >= streamablePairs.length) break;
+          const pair = streamablePairs[idx];
+          const item = pair.item;
+          const task = pair.task;
+          if (task.cancelled) continue;
+          task.status = 'active';
+          task.startedAt = performance.now();
+          refreshDownloadUi();
           try {
             const writable = dirHandle
               ? await ensureNestedFileWritable(dirHandle, item.rel, item.name)
               : null;
+            task.writable = writable;
+            if (task.cancelled) {
+              if (writable) {
+                try { await writable.abort(); } catch (_) {}
+                task.writable = null;
+              }
+              continue;
+            }
             const blob = await fetchItemToWritableOrBlob(item, writable, (delta) => {
-              completedBytes += delta;
-              updateMultiDlUi();
-            }, streamSem);
+              if (task.cancelled) return;
+              task.loaded += delta;
+              refreshDownloadUi();
+            }, downloadStreamSem, task);
+            if (task.cancelled) continue;
             if (blob) {
               await enqueueBrowserSave(blob, item.name, false);
             }
-          } catch (_) {
-            failedCount++;
+            task.loaded = task.total;
+            task.status = 'done';
+            task.endedAt = performance.now();
+          } catch (err) {
+            if (task.cancelled || (err && err.name === 'AbortError')) {
+              task.status = 'cancelled';
+              task.endedAt = task.endedAt || performance.now();
+            } else {
+              task.status = 'failed';
+              task.endedAt = performance.now();
+              task.errorText = (err && err.message) ? err.message : 'Failed';
+            }
           } finally {
-            doneFiles++;
-            updateMultiDlUi();
+            refreshDownloadUi();
           }
         }
       }
 
-      try {
-        await Promise.all(Array.from({ length: fileWorkerLimit }, () => fileWorker()));
-        for (const largeItem of oversizedNativeTargets) {
-          const url = '/file/' + encodeURIComponent(largeItem.id) + '?pin=' + encodeURIComponent(PIN);
-          triggerDirectDownloadIframe(url);
-          doneFiles++;
-          updateMultiDlUi();
-          await new Promise(r => setTimeout(r, 350));
+      await Promise.all(Array.from({ length: fileWorkerLimit }, () => fileWorker()));
+      for (const pair of oversizedPairs) {
+        if (pair.task.cancelled) continue;
+        pair.task.status = 'active';
+        pair.task.startedAt = performance.now();
+        refreshDownloadUi();
+        const url = '/file/' + encodeURIComponent(pair.item.id) + '?pin=' + encodeURIComponent(PIN);
+        triggerDirectDownloadIframe(url, pair.task);
+        pair.task.loaded = pair.task.total;
+        pair.task.status = 'done';
+        pair.task.endedAt = performance.now();
+        refreshDownloadUi();
+        await new Promise(r => setTimeout(r, 350));
+      }
+      await saveQueuePromise;
+      refreshDownloadUi();
+
+      const okFiles = DOWNLOAD_TASKS.filter(t => t.status === 'done').length;
+      if (okFiles > 0) {
+        showToast('Saved ' + okFiles + ' of ' + DOWNLOAD_TASKS.length + ' file(s) in parallel');
+      }
+    }
+
+    const UPLOAD_TASKS = [];
+    let uploadBatchStartedAt = 0;
+    let uploadBatchEndedAt = 0;
+    let uploadTicker = null;
+    const uploadStreamSem = createSemaphore(PARALLEL_WORKERS);
+
+    function startUploadTicker() {
+      if (uploadTicker) return;
+      uploadTicker = setInterval(() => {
+        const hasActive = UPLOAD_TASKS.some(t => t.status === 'queued' || t.status === 'active');
+        refreshUploadUi();
+        if (!hasActive) {
+          clearInterval(uploadTicker);
+          uploadTicker = null;
         }
-        await saveQueuePromise;
-        fill.style.width = '100%';
-        const okFiles = targets.length - failedCount;
-        showToast('Started/saved ' + okFiles + ' of ' + targets.length + ' file(s) in parallel');
-      } finally {
-        setTimeout(() => { wrap.style.display = 'none'; fill.style.width = '0%'; }, 1800);
+      }, 250);
+    }
+
+    function clearUploadWrap() {
+      if (UPLOAD_TASKS.some(t => t.status === 'queued' || t.status === 'active')) return;
+      UPLOAD_TASKS.length = 0;
+      uploadBatchStartedAt = 0;
+      uploadBatchEndedAt = 0;
+      const wrap = document.getElementById('progressWrap');
+      const list = document.getElementById('uploadFileList');
+      const fill = document.getElementById('progressFill');
+      if (list) list.innerHTML = '';
+      if (fill) {
+        fill.style.width = '0%';
+        fill.className = 'progress-fill';
+      }
+      if (wrap) wrap.style.display = 'none';
+    }
+
+    function abortUploadTaskHandles(task) {
+      if (task.abortController) {
+        try { task.abortController.abort(); } catch (_) {}
+      }
+      if (task.xhrs) {
+        for (const xhr of Array.from(task.xhrs)) {
+          try { xhr.abort(); } catch (_) {}
+        }
+        task.xhrs.clear();
+      }
+    }
+
+    function cancelUploadTask(uid) {
+      const task = UPLOAD_TASKS.find(t => t.uid === uid);
+      if (!task || (task.status !== 'queued' && task.status !== 'active')) return;
+      task.cancelled = true;
+      task.status = 'cancelled';
+      task.endedAt = performance.now();
+      abortUploadTaskHandles(task);
+      if (task.uploadId) {
+        fetch('/api/upload/abort?id=' + encodeURIComponent(task.uploadId) + '&pin=' + encodeURIComponent(PIN), {
+          method: 'POST',
+          headers: { 'X-Arca-Drop-Pin': PIN }
+        }).catch(() => {});
+      }
+      refreshUploadUi();
+    }
+
+    function cancelAllUploads() {
+      let count = 0;
+      for (const task of UPLOAD_TASKS) {
+        if (task.status === 'queued' || task.status === 'active') {
+          cancelUploadTask(task.uid);
+          count++;
+        }
+      }
+      if (count > 0) {
+        showToast('Cancelled ' + count + (count === 1 ? ' transfer' : ' transfers'));
+      }
+    }
+
+    function refreshUploadUi() {
+      const wrap = document.getElementById('progressWrap');
+      const fill = document.getElementById('progressFill');
+      const label = document.getElementById('progressLabel');
+      const speed = document.getElementById('progressSpeed');
+      const listEl = document.getElementById('uploadFileList');
+      const cancelAllBtn = document.getElementById('uploadCancelAllBtn');
+      const clearBtn = document.getElementById('uploadClearBtn');
+      if (!wrap || !fill || !label || !speed || !listEl) return;
+      if (!UPLOAD_TASKS.length) {
+        wrap.style.display = 'none';
+        return;
+      }
+
+      wrap.style.display = 'flex';
+      const now = performance.now();
+      let totalBytes = 0;
+      let loadedBytes = 0;
+      let doneCount = 0;
+      let cancelledCount = 0;
+      let failedCount = 0;
+      let activeCount = 0;
+
+      for (const task of UPLOAD_TASKS) {
+        ensureTransferRow(listEl, 'up', task, cancelUploadTask);
+        updateTransferRow('up', task, 'Sent', now);
+        totalBytes += Math.max(task.total || 0, 1);
+        loadedBytes += Math.min(Math.max(task.total || 0, 1), Math.max(task.loaded || 0, 0));
+        if (task.status === 'done') doneCount++;
+        else if (task.status === 'cancelled') cancelledCount++;
+        else if (task.status === 'failed') failedCount++;
+        else activeCount++;
+      }
+
+      const settledCount = doneCount + cancelledCount + failedCount;
+      const pct = totalBytes > 0 ? Math.min(100, Math.round((loadedBytes * 100) / totalBytes)) : 0;
+
+      if (activeCount > 0) {
+        uploadBatchEndedAt = 0;
+        const batchElapsedMs = Math.max(1, now - (uploadBatchStartedAt || now));
+        const bps = loadedBytes / Math.max(batchElapsedMs / 1000, 0.05);
+        const eta = formatEtaSec(Math.max(0, totalBytes - loadedBytes), bps);
+        fill.className = 'progress-fill';
+        fill.style.width = pct + '%';
+        label.textContent = UPLOAD_TASKS.length === 1
+          ? ('Sending (' + PARALLEL_WORKERS + ' streams): ' + UPLOAD_TASKS[0].name)
+          : ('Sharing ' + UPLOAD_TASKS.length + ' files (' + settledCount + '/' + UPLOAD_TASKS.length + ' • ' + PARALLEL_WORKERS + ' streams)');
+        speed.textContent = pct + '% • ' + formatSpeed(bps) + ' • ' + formatElapsedLive(batchElapsedMs) + (eta ? (' • ' + eta) : '');
+        if (cancelAllBtn) cancelAllBtn.style.display = 'inline-block';
+        if (clearBtn) clearBtn.style.display = 'none';
+      } else {
+        if (!uploadBatchEndedAt) uploadBatchEndedAt = now;
+        const batchElapsedMs = Math.max(1, uploadBatchEndedAt - (uploadBatchStartedAt || now));
+        const avgBps = loadedBytes / Math.max(batchElapsedMs / 1000, 0.001);
+        fill.style.width = (doneCount === UPLOAD_TASKS.length ? 100 : pct) + '%';
+        if (cancelAllBtn) cancelAllBtn.style.display = 'none';
+        if (clearBtn) clearBtn.style.display = 'inline-block';
+        if (cancelledCount > 0 && doneCount === 0 && failedCount === 0) {
+          fill.className = 'progress-fill cancelled';
+          label.textContent = 'Cancelled ' + cancelledCount + (cancelledCount === 1 ? ' transfer' : ' transfers');
+          speed.textContent = 'Stopped at ' + formatDurationMs(batchElapsedMs);
+        } else if (failedCount > 0 || cancelledCount > 0) {
+          fill.className = doneCount > 0 ? 'progress-fill done' : 'progress-fill failed';
+          label.textContent = 'Sent ' + doneCount + ' of ' + UPLOAD_TASKS.length + ' in ' + formatDurationMs(batchElapsedMs);
+          speed.textContent = 'Avg ' + formatSpeed(avgBps);
+        } else {
+          fill.className = 'progress-fill done';
+          label.textContent = 'Sent ' + doneCount + (doneCount === 1 ? ' file' : ' files') + ' in ' + formatDurationMs(batchElapsedMs);
+          speed.textContent = '100% • Avg ' + formatSpeed(avgBps);
+        }
       }
     }
 
     async function uploadFiles(files) {
       if (!files || !files.length) return;
-      const wrap = document.getElementById('progressWrap');
-      const fill = document.getElementById('progressFill');
-      const label = document.getElementById('progressLabel');
-      const speed = document.getElementById('progressSpeed');
-      wrap.style.display = 'flex';
-      fill.style.width = '0%';
-      speed.textContent = '0%';
-
-      const totalBytes = Math.max(files.reduce((sum, f) => sum + Math.max(f.size, 1), 0), 1);
-      const fileLoaded = new Array(files.length).fill(0);
-      const startTime = performance.now();
-      let doneFiles = 0;
-      let okCount = 0;
-
-      function updateUploadUi() {
-        let loadedSum = 0;
-        for (let i = 0; i < fileLoaded.length; i++) loadedSum += fileLoaded[i];
-        const pct = Math.min(100, Math.round((loadedSum * 100) / totalBytes));
-        const sec = Math.max((performance.now() - startTime) / 1000, 0.05);
-        const mbps = (loadedSum / (1024 * 1024)) / sec;
-        label.textContent = files.length === 1
-          ? ('Uploading (' + PARALLEL_WORKERS + ' streams): ' + files[0].name)
-          : ('Sharing ' + files.length + ' files (' + doneFiles + '/' + files.length + ' • ' + PARALLEL_WORKERS + ' streams)');
-        fill.style.width = pct + '%';
-        speed.textContent = pct + '% • ' + mbps.toFixed(1) + ' MB/s';
+      const hasActive = UPLOAD_TASKS.some(t => t.status === 'queued' || t.status === 'active');
+      if (!hasActive) {
+        clearUploadWrap();
+        uploadBatchStartedAt = performance.now();
       }
-      updateUploadUi();
 
-      const streamSem = createSemaphore(PARALLEL_WORKERS);
-      const largeIndices = [];
-      const smallIndices = [];
-      files.forEach((f, idx) => {
-        if (f.size > CHUNK_THRESHOLD_BYTES) largeIndices.push(idx);
-        else smallIndices.push(idx);
-      });
+      const largeTasks = [];
+      const smallTasks = [];
+      for (const file of files) {
+        const task = {
+          uid: makeUid('up'),
+          file,
+          name: file.name,
+          total: Math.max(file.size || 0, 1),
+          loaded: 0,
+          status: 'queued',
+          startedAt: 0,
+          endedAt: 0,
+          abortController: new AbortController(),
+          xhrs: new Set(),
+          uploadId: null,
+          cancelled: false,
+          errorText: ''
+        };
+        UPLOAD_TASKS.push(task);
+        if (file.size > CHUNK_THRESHOLD_BYTES) largeTasks.push(task);
+        else smallTasks.push(task);
+      }
+
+      refreshUploadUi();
+      startUploadTicker();
 
       let largeCursor = 0;
       let smallCursor = 0;
@@ -1260,81 +1850,119 @@ object ArcaDropHtmlPortal {
       async function largeFileWorker() {
         while (true) {
           const pos = largeCursor++;
-          if (pos >= largeIndices.length) break;
-          const fileIdx = largeIndices[pos];
-          const file = files[fileIdx];
-          const ok = await uploadFileParallelChunked(
-            file,
-            streamSem,
-            (loadedForFile) => {
-              fileLoaded[fileIdx] = Math.min(file.size, loadedForFile);
-              updateUploadUi();
-            }
-          );
-          if (ok) {
-            okCount++;
-            fileLoaded[fileIdx] = file.size;
+          if (pos >= largeTasks.length) break;
+          const task = largeTasks[pos];
+          if (task.cancelled) continue;
+          task.status = 'active';
+          task.startedAt = performance.now();
+          refreshUploadUi();
+
+          const result = await uploadFileParallelChunked(task, uploadStreamSem, (loadedForFile) => {
+            if (task.cancelled) return;
+            task.loaded = Math.min(task.total, loadedForFile);
+            refreshUploadUi();
+          });
+
+          if (result === 'cancelled' || task.cancelled) {
+            task.status = 'cancelled';
+            task.endedAt = task.endedAt || performance.now();
+          } else if (result === 'ok') {
+            task.loaded = task.total;
+            task.status = 'done';
+            task.endedAt = performance.now();
+          } else {
+            task.status = 'failed';
+            task.endedAt = task.endedAt || performance.now();
+            if (!task.errorText) task.errorText = 'Upload failed';
           }
-          doneFiles++;
-          updateUploadUi();
+          refreshUploadUi();
         }
       }
 
       async function smallFileWorker() {
         while (true) {
           const pos = smallCursor++;
-          if (pos >= smallIndices.length) break;
-          const fileIdx = smallIndices[pos];
-          const file = files[fileIdx];
-          await streamSem.acquire();
-          let ok = false;
+          if (pos >= smallTasks.length) break;
+          const task = smallTasks[pos];
+          if (task.cancelled) continue;
+          await uploadStreamSem.acquire();
+          let result = 'failed';
           try {
-            ok = await uploadSingleFile(file, (loadedBytes) => {
-              fileLoaded[fileIdx] = loadedBytes;
-              updateUploadUi();
-            });
+            if (task.cancelled) {
+              result = 'cancelled';
+            } else {
+              task.status = 'active';
+              task.startedAt = performance.now();
+              refreshUploadUi();
+              result = await uploadSingleFile(task, (loadedBytes) => {
+                if (task.cancelled) return;
+                task.loaded = loadedBytes;
+                refreshUploadUi();
+              });
+            }
           } finally {
-            streamSem.release();
+            uploadStreamSem.release();
           }
-          if (ok) {
-            okCount++;
-            fileLoaded[fileIdx] = Math.max(file.size, 0);
+
+          if (result === 'cancelled' || task.cancelled) {
+            task.status = 'cancelled';
+            task.endedAt = task.endedAt || performance.now();
+          } else if (result === 'ok') {
+            task.loaded = task.total;
+            task.status = 'done';
+            task.endedAt = performance.now();
+          } else {
+            task.status = 'failed';
+            task.endedAt = task.endedAt || performance.now();
+            if (!task.errorText) task.errorText = 'Upload failed';
           }
-          doneFiles++;
-          updateUploadUi();
+          refreshUploadUi();
         }
       }
 
       const workers = [];
-      const largeWorkersCount = Math.min(MAX_CONCURRENT_LARGE_UPLOADS, largeIndices.length);
+      const largeWorkersCount = Math.min(MAX_CONCURRENT_LARGE_UPLOADS, largeTasks.length);
       for (let i = 0; i < largeWorkersCount; i++) workers.push(largeFileWorker());
-      const smallWorkersCount = Math.min(PARALLEL_WORKERS, smallIndices.length);
+      const smallWorkersCount = Math.min(PARALLEL_WORKERS, smallTasks.length);
       for (let i = 0; i < smallWorkersCount; i++) workers.push(smallFileWorker());
 
       await Promise.all(workers);
+      refreshUploadUi();
 
-      fill.style.width = '100%';
-      showToast('Uploaded ' + okCount + ' of ' + files.length + ' file(s) to phone');
-      setTimeout(() => { wrap.style.display = 'none'; fill.style.width = '0%'; }, 1500);
+      const okCount = UPLOAD_TASKS.filter(t => t.status === 'done').length;
+      if (okCount > 0 && !UPLOAD_TASKS.some(t => t.status === 'queued' || t.status === 'active')) {
+        const batchDur = Math.max(1, (uploadBatchEndedAt || performance.now()) - (uploadBatchStartedAt || performance.now()));
+        showToast('Sent ' + okCount + ' of ' + UPLOAD_TASKS.length + ' file(s) in ' + formatDurationMs(batchDur));
+      }
     }
 
-    async function uploadFileParallelChunked(file, streamSem, onLoadedTotal) {
-      let uploadId = null;
+    async function uploadFileParallelChunked(task, streamSem, onLoadedTotal) {
+      const file = task.file;
       try {
+        if (task.cancelled) return 'cancelled';
         const initRes = await fetch('/api/upload/init?filename=' + encodeURIComponent(file.name) + '&size=' + file.size + '&pin=' + encodeURIComponent(PIN), {
           method: 'POST',
-          headers: { 'X-Arca-Drop-Pin': PIN }
+          headers: { 'X-Arca-Drop-Pin': PIN },
+          signal: task.abortController.signal
         });
         if (!initRes.ok) {
           await streamSem.acquire();
           try {
-            return await uploadSingleFile(file, onLoadedTotal);
+            if (task.cancelled) return 'cancelled';
+            return await uploadSingleFile(task, onLoadedTotal);
           } finally {
             streamSem.release();
           }
         }
         const initData = await initRes.json();
-        uploadId = initData.uploadId;
+        task.uploadId = initData.uploadId;
+        if (task.cancelled) {
+          fetch('/api/upload/abort?id=' + encodeURIComponent(task.uploadId) + '&pin=' + encodeURIComponent(PIN), {
+            method: 'POST',
+            headers: { 'X-Arca-Drop-Pin': PIN }
+          }).catch(() => {});
+          return 'cancelled';
+        }
         const chunkSize = initData.chunkSize || CHUNK_SIZE_BYTES;
 
         const slices = [];
@@ -1347,6 +1975,7 @@ object ArcaDropHtmlPortal {
         let cursor = 0;
 
         function notify() {
+          if (task.cancelled) return;
           let active = 0;
           for (const v of inFlight.values()) active += v;
           onLoadedTotal(completedBytes + active);
@@ -1354,23 +1983,35 @@ object ArcaDropHtmlPortal {
 
         async function worker() {
           while (true) {
+            if (task.cancelled) break;
             const idx = cursor++;
             if (idx >= slices.length) break;
             const part = slices[idx];
             await streamSem.acquire();
             try {
-              let ok = await sendChunkXhr(uploadId, part.offset, part.blob, (loaded) => {
+              if (task.cancelled) break;
+              let res = await sendChunkXhr(task, part.offset, part.blob, (loaded) => {
                 inFlight.set(part.index, loaded);
                 notify();
               });
-              if (!ok) {
-                ok = await sendChunkXhr(uploadId, part.offset, part.blob, (loaded) => {
+              if (res.status === 410 || task.cancelled) {
+                task.cancelled = true;
+                abortUploadTaskHandles(task);
+                throw Object.assign(new Error('Cancelled by phone'), { isCancel: true });
+              }
+              if (!res.ok) {
+                res = await sendChunkXhr(task, part.offset, part.blob, (loaded) => {
                   inFlight.set(part.index, loaded);
                   notify();
                 });
               }
               inFlight.delete(part.index);
-              if (!ok) throw new Error('Chunk upload failed at offset ' + part.offset);
+              if (res.status === 410 || task.cancelled) {
+                task.cancelled = true;
+                abortUploadTaskHandles(task);
+                throw Object.assign(new Error('Cancelled by phone'), { isCancel: true });
+              }
+              if (!res.ok) throw Object.assign(new Error('HTTP ' + (res.status || 'ERR')), { status: res.status });
               completedBytes += part.blob.size;
               notify();
             } finally {
@@ -1380,41 +2021,72 @@ object ArcaDropHtmlPortal {
         }
 
         await Promise.all(Array.from({ length: Math.min(PARALLEL_WORKERS, slices.length) }, () => worker()));
+        if (task.cancelled) return 'cancelled';
 
-        const completeRes = await fetch('/api/upload/complete?id=' + encodeURIComponent(uploadId) + '&pin=' + encodeURIComponent(PIN), {
+        const completeRes = await fetch('/api/upload/complete?id=' + encodeURIComponent(task.uploadId) + '&pin=' + encodeURIComponent(PIN), {
           method: 'POST',
-          headers: { 'X-Arca-Drop-Pin': PIN }
+          headers: { 'X-Arca-Drop-Pin': PIN },
+          signal: task.abortController.signal
         });
-        return completeRes.ok;
-      } catch (_) {
-        if (uploadId) {
-          fetch('/api/upload/abort?id=' + encodeURIComponent(uploadId) + '&pin=' + encodeURIComponent(PIN), {
+        if (completeRes.status === 410 || task.cancelled) {
+          task.cancelled = true;
+          return 'cancelled';
+        }
+        return completeRes.ok ? 'ok' : 'failed';
+      } catch (err) {
+        if (task.uploadId) {
+          fetch('/api/upload/abort?id=' + encodeURIComponent(task.uploadId) + '&pin=' + encodeURIComponent(PIN), {
             method: 'POST',
             headers: { 'X-Arca-Drop-Pin': PIN }
           }).catch(() => {});
         }
-        return false;
+        if (task.cancelled || (err && (err.name === 'AbortError' || err.isCancel))) {
+          return 'cancelled';
+        }
+        task.errorText = (err && err.message) ? err.message : 'Upload failed';
+        return 'failed';
       }
     }
 
-    function sendChunkXhr(uploadId, offset, blob, onLoaded) {
+    function sendChunkXhr(task, offset, blob, onLoaded) {
       return new Promise(resolve => {
+        if (task.cancelled) {
+          resolve({ ok: false, status: 0, aborted: true });
+          return;
+        }
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/upload/chunk?id=' + encodeURIComponent(uploadId) + '&offset=' + offset + '&pin=' + encodeURIComponent(PIN));
+        task.xhrs.add(xhr);
+        xhr.open('POST', '/api/upload/chunk?id=' + encodeURIComponent(task.uploadId) + '&offset=' + offset + '&pin=' + encodeURIComponent(PIN));
         xhr.setRequestHeader('X-Arca-Drop-Pin', PIN);
         xhr.upload.onprogress = e => {
           if (e.lengthComputable) onLoaded(e.loaded);
         };
-        xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-        xhr.onerror = () => resolve(false);
-        xhr.onabort = () => resolve(false);
+        const cleanup = () => task.xhrs.delete(xhr);
+        xhr.onload = () => {
+          cleanup();
+          resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, aborted: false });
+        };
+        xhr.onerror = () => {
+          cleanup();
+          resolve({ ok: false, status: xhr.status || 0, aborted: false });
+        };
+        xhr.onabort = () => {
+          cleanup();
+          resolve({ ok: false, status: 0, aborted: true });
+        };
         xhr.send(blob);
       });
     }
 
-    function uploadSingleFile(file, onLoadedBytes) {
+    function uploadSingleFile(task, onLoadedBytes) {
       return new Promise(resolve => {
+        if (task.cancelled) {
+          resolve('cancelled');
+          return;
+        }
+        const file = task.file;
         const xhr = new XMLHttpRequest();
+        task.xhrs.add(xhr);
         xhr.open('POST', '/upload?filename=' + encodeURIComponent(file.name) + '&pin=' + encodeURIComponent(PIN));
         xhr.setRequestHeader('X-Arca-Drop-Pin', PIN);
         xhr.upload.onprogress = e => {
@@ -1422,8 +2094,27 @@ object ArcaDropHtmlPortal {
             onLoadedBytes(e.loaded);
           }
         };
-        xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
-        xhr.onerror = () => resolve(false);
+        const cleanup = () => task.xhrs.delete(xhr);
+        xhr.onload = () => {
+          cleanup();
+          if (xhr.status === 410 || task.cancelled) {
+            task.cancelled = true;
+            resolve('cancelled');
+          } else if (xhr.status >= 200 && xhr.status < 300) {
+            resolve('ok');
+          } else {
+            task.errorText = 'HTTP ' + xhr.status;
+            resolve('failed');
+          }
+        };
+        xhr.onerror = () => {
+          cleanup();
+          resolve(task.cancelled ? 'cancelled' : 'failed');
+        };
+        xhr.onabort = () => {
+          cleanup();
+          resolve('cancelled');
+        };
         xhr.send(file);
       });
     }

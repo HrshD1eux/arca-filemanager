@@ -18,10 +18,25 @@ data class DropTransferItem(
     val staged: Boolean = false
 )
 
+fun formatDropDurationMs(durationMs: Long): String {
+    val safeMs = durationMs.coerceAtLeast(0L)
+    val totalSeconds = safeMs / 1000L
+    val msStr = (safeMs % 1000L).toString().padStart(3, '0')
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return if (minutes > 0L) {
+        "${minutes}m ${seconds}s ${msStr}ms"
+    } else {
+        "${seconds}s ${msStr}ms"
+    }
+}
+
 data class DropReceivedFile(
     val name: String,
     val savedPath: String,
     val sizeBytes: Long,
+    val durationMs: Long = 0L,
+    val avgSpeedBytesPerSec: Long = 0L,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -31,13 +46,32 @@ data class DropReceivedText(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
+data class DropReceivingFileProgress(
+    val uploadId: String,
+    val fileName: String,
+    val bytesReceived: Long,
+    val totalBytes: Long,
+    val elapsedMs: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val etaMs: Long? = null,
+    val canCancel: Boolean = true
+) {
+    val bytesRemaining: Long
+        get() = (totalBytes - bytesReceived).coerceAtLeast(0L)
+    val percentage: Int
+        get() = if (totalBytes > 0L) ((bytesReceived * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+}
+
 data class DropReceivingProgress(
     val fileName: String,
     val bytesReceived: Long,
     val totalBytes: Long,
     val bytesRemaining: Long = (totalBytes - bytesReceived).coerceAtLeast(0L),
     val percentage: Int = if (totalBytes > 0) ((bytesReceived * 100) / totalBytes).toInt().coerceIn(0, 100) else 0,
-    val speedBytesPerSec: Long = 0L
+    val speedBytesPerSec: Long = 0L,
+    val elapsedMs: Long = 0L,
+    val etaMs: Long? = null,
+    val activeFiles: List<DropReceivingFileProgress> = emptyList()
 )
 
 @Serializable

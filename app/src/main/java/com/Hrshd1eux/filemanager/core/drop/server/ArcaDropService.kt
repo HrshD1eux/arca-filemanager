@@ -118,6 +118,9 @@ class ArcaDropService : Service() {
                     onFileReceived = { name, savedPath, size ->
                         manager.onFileReceived(name, savedPath, size)
                     },
+                    onFileTransferCompleted = { name, savedPath, size, durationMs ->
+                        manager.onFileReceived(name, savedPath, size, durationMs)
+                    },
                     onTextReceived = { text ->
                         manager.onTextReceived(text)
                     },
@@ -134,6 +137,7 @@ class ArcaDropService : Service() {
                         manager.appendLog(msg, err)
                     },
                     onIdleTimeout = {
+                        manager.detachServer(server)
                         manager.onServerStopped(applicationContext)
                         stopForegroundCompat()
                         stopSelf()
@@ -141,6 +145,7 @@ class ArcaDropService : Service() {
                 )
                 dropServer.start()
                 server = dropServer
+                manager.attachServer(dropServer)
                 val liveIp = LocalLanNetworkUtil.getLocalIpAddress()
                 manager.onServerStarted(dropServer.effectivePort, dropServer.sessionPin, liveIp)
                 updateNotification(liveIp, dropServer.effectivePort, dropServer.sessionPin, null)
@@ -174,9 +179,12 @@ class ArcaDropService : Service() {
     }
 
     private fun stopDropServer() {
-        server?.stop()
+        val currentServer = server
+        currentServer?.stop()
         server = null
-        ArcaDropManager.getInstance().onServerStopped(applicationContext)
+        val manager = ArcaDropManager.getInstance()
+        manager.detachServer(currentServer)
+        manager.onServerStopped(applicationContext)
     }
 
     private fun updateNotification(

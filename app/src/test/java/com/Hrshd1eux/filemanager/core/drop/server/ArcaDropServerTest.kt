@@ -1,6 +1,7 @@
 package com.Hrshd1eux.filemanager.core.drop.server
 
 import com.Hrshd1eux.filemanager.core.drop.model.DropTransferItem
+import com.Hrshd1eux.filemanager.core.drop.model.formatDropDurationMs
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -85,6 +86,11 @@ class ArcaDropServerTest {
         assertTrue("Portal should use light theme background #F8FAFC", portalHtml.contains("#F8FAFC"))
         assertTrue("Portal should include parallel multi-file download", portalHtml.contains("downloadSelectedParallel"))
         assertTrue("Portal should include multi-file upload pool", portalHtml.contains("MAX_CONCURRENT_LARGE_UPLOADS"))
+        assertTrue("Portal should render per-file upload list", portalHtml.contains("uploadFileList"))
+        assertTrue("Portal should render per-file download list", portalHtml.contains("dlFileList"))
+        assertTrue("Portal should expose upload cancellation", portalHtml.contains("cancelUploadTask"))
+        assertTrue("Portal should expose download cancellation", portalHtml.contains("cancelDownloadTask"))
+        assertTrue("Portal should format millisecond completion times", portalHtml.contains("formatDurationMs"))
         assertTrue("Shared text must be XSS-escaped", portalHtml.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
         assertFalse("Raw unescaped script tag must not appear", portalHtml.contains("<script>alert(1)</script>"))
 
@@ -489,6 +495,147 @@ class ArcaDropServerTest {
             val body2 = CharArray(len2)
             assertEquals(len2, input.read(body2, 0, len2))
             assertEquals("PONG!", String(body2))
+        }
+    }
+
+    @Test
+    fun formatDropDurationMs_formatsSecondsAndMilliseconds() {
+        assertEquals("0s 000ms", formatDropDurationMs(0L))
+        assertEquals("0s 045ms", formatDropDurationMs(45L))
+        assertEquals("3s 245ms", formatDropDurationMs(3245L))
+        assertEquals("1m 5s 012ms", formatDropDurationMs(65_012L))
+    }
+
+    @Test
+    fun cancelUpload_abortsActiveChunkSession_cleansTempFiles_returns410_andClearsProgress() {
+        val totalBytes = 200_000
+        val initResp = sendRawHttp(
+            "POST /api/upload/init?filename=cancel_me.bin&size=$totalBytes HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        assertEquals(200, initResp.statusCode)
+        val uploadId = Regex("\"uploadId\":\"([^\"]+)\"").find(initResp.body.toString(Charsets.UTF_8))?.groupValues?.get(1)
+        assertTrue(!uploadId.isNullOrBlank())
+
+        // Allow progress throttle window to pass so chunk byte update emits cleanly
+        Thread.sleep(220L)
+
+        val firstChunk = ByteArray(50_000) { 0x5A }
+        val chunkResp = sendRawHttp(
+            header = "POST /api/upload/chunk?id=$uploadId&offset=0 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${firstChunk.size}\r\nConnection: close\r\n\r\n",
+            body = firstChunk
+        )
+        assertEquals(200, chunkResp.statusCode)
+
+        val latestProgress = receivingProgressEvents.filterNotNull().lastOrNull()
+        assertTrue("Expected activeFiles entry for $uploadId", latestProgress?.activeFiles?.any {
+            it.uploadId == uploadId && it.canCancel && it.bytesReceived == 50_000L
+        } == true)
+
+        val cancelled = server.cancelUpload(uploadId!!)
+        assertTrue("Expected server.cancelUpload to return true", cancelled)
+        assertEquals(null, receivingProgressEvents.lastOrNull())
+
+        val danglingTempFiles = receiveDir.listFiles()?.filter { it.name.startsWith(".arca_drop_chunk_") } ?: emptyList()
+        assertTrue("Expected temp files to be deleted on cancel", danglingTempFiles.isEmpty())
+
+        val secondChunkResp = sendRawHttp(
+            header = "POST /api/upload/chunk?id=$uploadId&offset=50000 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${firstChunk.size}\r\nConnection: close\r\n\r\n",
+            body = firstChunk
+        )
+        assertEquals(410, secondChunkResp.statusCode)
+
+        val completeResp = sendRawHttp(
+            "POST /api/upload/complete?id=$uploadId HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        assertEquals(410, completeResp.statusCode)
+        assertFalse(File(receiveDir, "cancel_me.bin").exists())
+    }
+
+    @Test
+    fun cancelAllActiveUploads_andOnFileTransferCompletedDurationTracking() {
+        data class CompletedRecord(val name: String, val path: String, val size: Long, val durationMs: Long)
+        val completedRecords = Collections.synchronizedList(mutableListOf<CompletedRecord>())
+        val isolatedServer = ArcaDropServer(
+            preferredPort = 0,
+            pinOverride = "482910",
+            receiveDirectoryProvider = { receiveDir },
+            itemsProvider = { emptyList() },
+            sharedTextProvider = { null },
+            ipAddressProvider = { "192.168.1.50" },
+            onFileReceived = { _, _, _ -> },
+            onFileTransferCompleted = { name, path, size, durationMs ->
+                completedRecords.add(CompletedRecord(name, path, size, durationMs))
+            }
+        )
+        isolatedServer.start()
+        try {
+            fun sendToIsolated(header: String, body: ByteArray = ByteArray(0)): RawHttpResponse {
+                Socket("127.0.0.1", isolatedServer.effectivePort).use { sock ->
+                    sock.soTimeout = 5000
+                    val out = sock.getOutputStream()
+                    out.write(header.toByteArray(Charsets.US_ASCII))
+                    if (body.isNotEmpty()) out.write(body)
+                    out.flush()
+                    val raw = sock.getInputStream().readBytes()
+                    val sep = findHeaderSeparator(raw)
+                    val hdrBytes = if (sep >= 0) raw.copyOfRange(0, sep) else raw
+                    val bdyBytes = if (sep >= 0) raw.copyOfRange(sep + 4, raw.size) else ByteArray(0)
+                    val hdrLines = hdrBytes.toString(Charsets.US_ASCII).split("\r\n")
+                    val code = hdrLines.firstOrNull()?.split(' ')?.getOrNull(1)?.toIntOrNull() ?: 0
+                    return RawHttpResponse(code, emptyMap(), bdyBytes)
+                }
+            }
+
+            // Upload one complete file and verify durationMs is reported
+            val doneInit = sendToIsolated(
+                "POST /api/upload/init?filename=done_timed.bin&size=1000 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            val doneId = Regex("\"uploadId\":\"([^\"]+)\"").find(doneInit.body.toString(Charsets.UTF_8))!!.groupValues[1]
+            val payload = ByteArray(1000) { 7 }
+            Thread.sleep(25L)
+            assertEquals(
+                200,
+                sendToIsolated(
+                    "POST /api/upload/chunk?id=$doneId&offset=0 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n",
+                    payload
+                ).statusCode
+            )
+            assertEquals(
+                200,
+                sendToIsolated(
+                    "POST /api/upload/complete?id=$doneId HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                ).statusCode
+            )
+            assertEquals(1, completedRecords.size)
+            assertEquals("done_timed.bin", completedRecords[0].name)
+            assertEquals(1000L, completedRecords[0].size)
+            assertTrue("Expected positive transfer duration", completedRecords[0].durationMs >= 20L)
+
+            // Start an active upload then cancel all
+            val activeInit = sendToIsolated(
+                "POST /api/upload/init?filename=aborted_all.bin&size=4000 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            val activeId = Regex("\"uploadId\":\"([^\"]+)\"").find(activeInit.body.toString(Charsets.UTF_8))!!.groupValues[1]
+            assertEquals(
+                200,
+                sendToIsolated(
+                    "POST /api/upload/chunk?id=$activeId&offset=0 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n",
+                    payload
+                ).statusCode
+            )
+
+            isolatedServer.cancelAllActiveUploads()
+
+            val postCancelChunk = sendToIsolated(
+                "POST /api/upload/chunk?id=$activeId&offset=1000 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n",
+                payload
+            )
+            assertEquals(410, postCancelChunk.statusCode)
+            assertFalse(File(receiveDir, "aborted_all.bin").exists())
+            val danglingTempFiles = receiveDir.listFiles()?.filter { it.name.startsWith(".arca_drop_chunk_") } ?: emptyList()
+            assertTrue(danglingTempFiles.isEmpty())
+        } finally {
+            isolatedServer.stop()
         }
     }
 

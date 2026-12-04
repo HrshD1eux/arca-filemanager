@@ -76,4 +76,16 @@ class ArcaDropViewModel @JvmOverloads constructor(
     fun clearHistory() {
         manager.clearHistory()
     }
+
+    fun cancelReceivingUpload(uploadId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            manager.cancelReceivingUpload(uploadId)
+        }
+    }
+
+    fun cancelAllReceivingUploads() {
+        viewModelScope.launch(Dispatchers.IO) {
+            manager.cancelAllReceivingUploads()
+        }
+    }
 }
