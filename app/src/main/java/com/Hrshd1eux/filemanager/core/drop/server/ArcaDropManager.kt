@@ -10,6 +10,7 @@ import com.Hrshd1eux.filemanager.core.drop.model.DropLogEntry
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivedFile
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivedText
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivingProgress
+import com.Hrshd1eux.filemanager.core.drop.model.DropSessionOutcome
 import com.Hrshd1eux.filemanager.core.drop.model.DropTransferItem
 import com.Hrshd1eux.filemanager.core.drop.repository.ArcaDropHistoryRepository
 import com.Hrshd1eux.filemanager.core.storage.model.MimeTypeResolver
@@ -286,16 +287,38 @@ class ArcaDropManager private constructor() {
     }
 
     internal fun onFileReceived(name: String, savedPath: String, sizeBytes: Long, durationMs: Long = 0L) {
-        val avgSpeed = if (durationMs > 0L && sizeBytes > 0L) (sizeBytes * 1000.0 / durationMs).toLong() else 0L
+        onTransferEnded(
+            name = name,
+            outcome = DropSessionOutcome.RECEIVED,
+            bytesTransferred = sizeBytes,
+            totalBytes = sizeBytes,
+            durationMs = durationMs,
+            savedPath = savedPath
+        )
+    }
+
+    internal fun onTransferEnded(
+        name: String,
+        outcome: DropSessionOutcome,
+        bytesTransferred: Long,
+        totalBytes: Long,
+        durationMs: Long,
+        savedPath: String = ""
+    ) {
+        val safeBytes = bytesTransferred.coerceAtLeast(0L)
+        val safeTotal = totalBytes.coerceAtLeast(safeBytes)
+        val avgSpeed = if (durationMs > 0L && safeBytes > 0L) (safeBytes * 1000.0 / durationMs).toLong() else 0L
         _state.update { current ->
             val entry = DropReceivedFile(
                 name = name,
                 savedPath = savedPath,
-                sizeBytes = sizeBytes,
+                sizeBytes = safeTotal,
                 durationMs = durationMs,
-                avgSpeedBytesPerSec = avgSpeed
+                avgSpeedBytesPerSec = avgSpeed,
+                outcome = outcome,
+                bytesTransferred = safeBytes
             )
-            current.copy(receivedFiles = listOf(entry) + current.receivedFiles)
+            current.copy(receivedFiles = (listOf(entry) + current.receivedFiles).take(100))
         }
     }
 

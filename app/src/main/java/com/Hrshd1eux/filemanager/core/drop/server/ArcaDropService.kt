@@ -38,8 +38,12 @@ class ArcaDropService : Service() {
     companion object {
         const val ACTION_START = "com.Hrshd1eux.filemanager.drop.START"
         const val ACTION_STOP = "com.Hrshd1eux.filemanager.drop.STOP"
+        const val ACTION_CANCEL_TRANSFERS = "com.Hrshd1eux.filemanager.drop.CANCEL_TRANSFERS"
+        const val EXTRA_NAVIGATE_DESTINATION = "arca_navigate_destination"
+        const val DESTINATION_ARCA_DROP = "arca_drop"
         private const val NOTIFICATION_ID = 21211
         private const val CHANNEL_ID = "arca_drop_server_channel"
+        private const val NOTIFICATION_THROTTLE_MS = 500L
 
         fun start(context: Context) {
             val intent = Intent(context, ArcaDropService::class.java).apply { action = ACTION_START }
@@ -70,6 +74,16 @@ class ArcaDropService : Service() {
                 stopDropServer()
                 stopForegroundCompat()
                 stopSelf()
+            }
+            ACTION_CANCEL_TRANSFERS -> {
+                val manager = ArcaDropManager.getInstance()
+                manager.cancelAllReceivingUploads()
+                val st = manager.state.value
+                if (st.isRunning) {
+                    val activePort = server?.effectivePort ?: st.port
+                    val activePin = server?.sessionPin ?: st.pin
+                    updateNotification(st.ipAddress, activePort, activePin, null)
+                }
             }
             ACTION_START, null -> {
                 startDropServer()
@@ -136,6 +150,9 @@ class ArcaDropService : Service() {
                     onLog = { msg, err ->
                         manager.appendLog(msg, err)
                     },
+                    onTransferEnded = { name, outcome, bytesTransferred, totalBytes, durationMs, savedPath ->
+                        manager.onTransferEnded(name, outcome, bytesTransferred, totalBytes, durationMs, savedPath)
+                    },
                     onIdleTimeout = {
                         manager.detachServer(server)
                         manager.onServerStopped(applicationContext)
@@ -150,7 +167,7 @@ class ArcaDropService : Service() {
                 manager.onServerStarted(dropServer.effectivePort, dropServer.sessionPin, liveIp)
                 updateNotification(liveIp, dropServer.effectivePort, dropServer.sessionPin, null)
 
-                // Live state observer for transfer progress updates (throttled to avoid Binder IPC stalls)
+                // Live state observer for transfer progress updates (500ms throttled for Android 13+ SystemUI limits)
                 serviceScope.launch {
                     var lastNotifTimeMs = 0L
                     var wasReceiving = false
@@ -159,7 +176,7 @@ class ArcaDropService : Service() {
                             val now = System.currentTimeMillis()
                             val isReceivingNow = st.activeReceiving != null
                             val stateTransitioned = isReceivingNow != wasReceiving
-                            if (stateTransitioned || now - lastNotifTimeMs >= 250L) {
+                            if (stateTransitioned || now - lastNotifTimeMs >= NOTIFICATION_THROTTLE_MS) {
                                 lastNotifTimeMs = now
                                 wasReceiving = isReceivingNow
                                 val activePort = server?.effectivePort ?: st.port
@@ -197,6 +214,14 @@ class ArcaDropService : Service() {
         nm.notify(NOTIFICATION_ID, buildNotification(ip, port, pin, receiving))
     }
 
+    private fun formatNotificationEta(etaMs: Long?): String {
+        if (etaMs == null || etaMs <= 0L) return ""
+        val secs = ((etaMs + 999L) / 1000L).coerceAtLeast(1L)
+        if (secs < 60L) return "~${secs}s left"
+        val mins = secs / 60L
+        return "~${mins}m ${secs % 60L}s left"
+    }
+
     private fun buildNotification(
         ip: String?,
         port: Int,
@@ -205,6 +230,7 @@ class ArcaDropService : Service() {
     ): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_NAVIGATE_DESTINATION, DESTINATION_ARCA_DROP)
         }
         val openPendingIntent = PendingIntent.getActivity(
             this,
@@ -226,23 +252,67 @@ class ArcaDropService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Sharing", stopPendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
 
         if (receiving != null) {
-            val speedPart = if (receiving.speedBytesPerSec > 0) " • ${FileFormatter.formatFileSize(receiving.speedBytesPerSec)}/s" else ""
-            val contentText = "${FileFormatter.formatFileSize(receiving.bytesReceived)} / ${FileFormatter.formatFileSize(receiving.totalBytes)} (${FileFormatter.formatFileSize(receiving.bytesRemaining)} left)$speedPart"
+            val cancelIntent = Intent(this, ArcaDropService::class.java).apply {
+                action = ACTION_CANCEL_TRANSFERS
+            }
+            val cancelPendingIntent = PendingIntent.getService(
+                this,
+                12,
+                cancelIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
 
-            builder.setContentTitle("Receiving: ${receiving.fileName} (${receiving.percentage}%)")
+            val speedPart = if (receiving.speedBytesPerSec > 0L) {
+                " • ${FileFormatter.formatFileSize(receiving.speedBytesPerSec)}/s"
+            } else {
+                ""
+            }
+            val etaStr = formatNotificationEta(receiving.etaMs)
+            val remainingPart = etaStr.ifEmpty { "${FileFormatter.formatFileSize(receiving.bytesRemaining)} left" }
+            val contentText = "${FileFormatter.formatFileSize(receiving.bytesReceived)} / ${FileFormatter.formatFileSize(receiving.totalBytes)} • $remainingPart$speedPart"
+            val title = if (receiving.activeFiles.size > 1) {
+                "Receiving ${receiving.activeFiles.size} files (${receiving.percentage}%)"
+            } else {
+                "Receiving: ${receiving.fileName} (${receiving.percentage}%)"
+            }
+
+            builder.setContentTitle(title)
                 .setContentText(contentText)
                 .setProgress(100, receiving.percentage, false)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel Transfers", cancelPendingIntent)
+                .addAction(android.R.drawable.ic_media_pause, "Stop Sharing", stopPendingIntent)
+
+            if (receiving.activeFiles.size > 1) {
+                val inbox = NotificationCompat.InboxStyle()
+                    .setBigContentTitle(title)
+                    .setSummaryText(contentText)
+                receiving.activeFiles.take(5).forEach { file ->
+                    val fileEta = formatNotificationEta(file.etaMs)
+                    val fileSpeed = if (file.speedBytesPerSec > 0L) "${FileFormatter.formatFileSize(file.speedBytesPerSec)}/s" else ""
+                    val details = listOfNotNull(
+                        "${file.percentage}%",
+                        fileSpeed.takeIf { it.isNotEmpty() },
+                        fileEta.takeIf { it.isNotEmpty() }
+                    ).joinToString(" • ")
+                    inbox.addLine("${file.fileName} — $details")
+                }
+                if (receiving.activeFiles.size > 5) {
+                    inbox.addLine("+${receiving.activeFiles.size - 5} more active…")
+                }
+                builder.setStyle(inbox)
+            }
         } else {
             val urlText = if (ip != null) "http://$ip:$port • PIN $pin" else "Connect Wi-Fi or Hotspot • Port $port"
             builder.setContentTitle("ARCA Drop Active")
                 .setContentText(urlText)
                 .setProgress(0, 0, false)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Sharing", stopPendingIntent)
         }
 
         return builder.build()

@@ -1075,6 +1075,24 @@ object ArcaDropHtmlPortal {
       return prefix + '-' + (nextTransferUid++);
     }
 
+    function reportTransferEvent(name, direction, status, loaded, total, durationMs, uploadId) {
+      try {
+        fetch('/api/transfer/event?pin=' + encodeURIComponent(PIN), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Arca-Drop-Pin': PIN },
+          body: JSON.stringify({
+            name: String(name || 'file'),
+            direction: String(direction || 'SENT'),
+            status: String(status || 'COMPLETED'),
+            loaded: Math.max(0, Math.round(loaded || 0)),
+            total: Math.max(0, Math.round(total || 0)),
+            durationMs: Math.max(0, Math.round(durationMs || 0)),
+            uploadId: uploadId || null
+          })
+        }).catch(() => {});
+      } catch (_) {}
+    }
+
     function ensureTransferRow(listEl, prefix, task, onCancel) {
       const rowId = prefix + '-row-' + task.uid;
       let row = document.getElementById(rowId);
@@ -1342,6 +1360,8 @@ object ArcaDropHtmlPortal {
       task.cancelled = true;
       task.status = 'cancelled';
       task.endedAt = performance.now();
+      const durMs = task.startedAt ? Math.max(0, task.endedAt - task.startedAt) : 0;
+      reportTransferEvent(task.name, 'SENT', 'CANCELLED', task.loaded, task.total, durMs, task.uid);
       try { task.abortController.abort(); } catch (_) {}
       if (task.writable) {
         try { await task.writable.abort(); } catch (_) {}
@@ -1503,6 +1523,7 @@ object ArcaDropHtmlPortal {
         task.loaded = task.total;
         task.status = 'done';
         task.endedAt = performance.now();
+        reportTransferEvent(item.name, 'SENT', 'COMPLETED', task.total, task.total, task.endedAt - task.startedAt, task.uid);
         refreshDownloadUi();
         showToast('Saved ' + item.name + ' in ' + formatDurationMs(task.endedAt - task.startedAt));
       } catch (err) {
@@ -1514,6 +1535,7 @@ object ArcaDropHtmlPortal {
           task.status = 'failed';
           task.endedAt = performance.now();
           task.errorText = (err && err.message) ? err.message : 'Failed';
+          reportTransferEvent(item.name, 'SENT', 'FAILED', task.loaded, task.total, task.endedAt - task.startedAt, task.uid);
           refreshDownloadUi();
           showToast('Parallel download failed — using direct stream');
           window.location.href = '/file/' + encodeURIComponent(item.id) + '?pin=' + encodeURIComponent(PIN);
@@ -1624,6 +1646,7 @@ object ArcaDropHtmlPortal {
             task.loaded = task.total;
             task.status = 'done';
             task.endedAt = performance.now();
+            reportTransferEvent(item.name, 'SENT', 'COMPLETED', task.total, task.total, task.endedAt - task.startedAt, task.uid);
           } catch (err) {
             if (task.cancelled || (err && err.name === 'AbortError')) {
               task.status = 'cancelled';
@@ -1632,6 +1655,7 @@ object ArcaDropHtmlPortal {
               task.status = 'failed';
               task.endedAt = performance.now();
               task.errorText = (err && err.message) ? err.message : 'Failed';
+              reportTransferEvent(item.name, 'SENT', 'FAILED', task.loaded, task.total, task.endedAt - task.startedAt, task.uid);
             }
           } finally {
             refreshDownloadUi();
@@ -1714,12 +1738,37 @@ object ArcaDropHtmlPortal {
       task.cancelled = true;
       task.status = 'cancelled';
       task.endedAt = performance.now();
-      abortUploadTaskHandles(task);
-      if (task.uploadId) {
-        fetch('/api/upload/abort?id=' + encodeURIComponent(task.uploadId) + '&pin=' + encodeURIComponent(PIN), {
-          method: 'POST',
-          headers: { 'X-Arca-Drop-Pin': PIN }
-        }).catch(() => {});
+      const durMs = task.startedAt ? Math.max(0, task.endedAt - task.startedAt) : 0;
+      const abortId = task.uploadId;
+      if (abortId) {
+        const abortUrl = '/api/upload/abort?id=' + encodeURIComponent(abortId) +
+          '&name=' + encodeURIComponent(task.name) +
+          '&loaded=' + Math.round(task.loaded || 0) +
+          '&total=' + Math.round(task.total || 0) +
+          '&durationMs=' + Math.round(durMs) +
+          '&pin=' + encodeURIComponent(PIN);
+        if (task.isLegacy) {
+          let didAbortHandles = false;
+          const finishHandles = () => {
+            if (didAbortHandles) return;
+            didAbortHandles = true;
+            abortUploadTaskHandles(task);
+          };
+          setTimeout(finishHandles, 90);
+          fetch(abortUrl, {
+            method: 'POST',
+            headers: { 'X-Arca-Drop-Pin': PIN }
+          }).catch(() => {}).finally(finishHandles);
+        } else {
+          abortUploadTaskHandles(task);
+          fetch(abortUrl, {
+            method: 'POST',
+            headers: { 'X-Arca-Drop-Pin': PIN }
+          }).catch(() => {});
+        }
+      } else {
+        abortUploadTaskHandles(task);
+        reportTransferEvent(task.name, 'RECEIVED', 'CANCELLED', task.loaded, task.total, durMs, task.uid);
       }
       refreshUploadUi();
     }
@@ -1821,8 +1870,10 @@ object ArcaDropHtmlPortal {
       const largeTasks = [];
       const smallTasks = [];
       for (const file of files) {
+        const isLarge = file.size > CHUNK_THRESHOLD_BYTES;
+        const uid = makeUid('up');
         const task = {
-          uid: makeUid('up'),
+          uid,
           file,
           name: file.name,
           total: Math.max(file.size || 0, 1),
@@ -1832,12 +1883,13 @@ object ArcaDropHtmlPortal {
           endedAt: 0,
           abortController: new AbortController(),
           xhrs: new Set(),
-          uploadId: null,
+          uploadId: isLarge ? null : uid,
+          isLegacy: !isLarge,
           cancelled: false,
           errorText: ''
         };
         UPLOAD_TASKS.push(task);
-        if (file.size > CHUNK_THRESHOLD_BYTES) largeTasks.push(task);
+        if (isLarge) largeTasks.push(task);
         else smallTasks.push(task);
       }
 
@@ -1957,7 +2009,7 @@ object ArcaDropHtmlPortal {
         const initData = await initRes.json();
         task.uploadId = initData.uploadId;
         if (task.cancelled) {
-          fetch('/api/upload/abort?id=' + encodeURIComponent(task.uploadId) + '&pin=' + encodeURIComponent(PIN), {
+          fetch('/api/upload/abort?id=' + encodeURIComponent(task.uploadId) + '&silent=1&pin=' + encodeURIComponent(PIN), {
             method: 'POST',
             headers: { 'X-Arca-Drop-Pin': PIN }
           }).catch(() => {});
@@ -2034,13 +2086,25 @@ object ArcaDropHtmlPortal {
         }
         return completeRes.ok ? 'ok' : 'failed';
       } catch (err) {
-        if (task.uploadId) {
-          fetch('/api/upload/abort?id=' + encodeURIComponent(task.uploadId) + '&pin=' + encodeURIComponent(PIN), {
-            method: 'POST',
-            headers: { 'X-Arca-Drop-Pin': PIN }
-          }).catch(() => {});
+        const isCancelErr = task.cancelled || (err && (err.name === 'AbortError' || err.isCancel));
+        if (task.uploadId && !task.cancelled) {
+          const reasonParam = isCancelErr ? '' : '&reason=failed';
+          const durMs = task.startedAt ? Math.max(0, performance.now() - task.startedAt) : 0;
+          fetch(
+            '/api/upload/abort?id=' + encodeURIComponent(task.uploadId) +
+            '&name=' + encodeURIComponent(task.name) +
+            '&loaded=' + Math.round(task.loaded || 0) +
+            '&total=' + Math.round(task.total || 0) +
+            '&durationMs=' + Math.round(durMs) +
+            reasonParam +
+            '&pin=' + encodeURIComponent(PIN),
+            {
+              method: 'POST',
+              headers: { 'X-Arca-Drop-Pin': PIN }
+            }
+          ).catch(() => {});
         }
-        if (task.cancelled || (err && (err.name === 'AbortError' || err.isCancel))) {
+        if (isCancelErr) {
           return 'cancelled';
         }
         task.errorText = (err && err.message) ? err.message : 'Upload failed';
@@ -2087,7 +2151,8 @@ object ArcaDropHtmlPortal {
         const file = task.file;
         const xhr = new XMLHttpRequest();
         task.xhrs.add(xhr);
-        xhr.open('POST', '/upload?filename=' + encodeURIComponent(file.name) + '&pin=' + encodeURIComponent(PIN));
+        const legId = task.uploadId || task.uid;
+        xhr.open('POST', '/upload?filename=' + encodeURIComponent(file.name) + '&uploadId=' + encodeURIComponent(legId) + '&pin=' + encodeURIComponent(PIN));
         xhr.setRequestHeader('X-Arca-Drop-Pin', PIN);
         xhr.upload.onprogress = e => {
           if (e.lengthComputable) {

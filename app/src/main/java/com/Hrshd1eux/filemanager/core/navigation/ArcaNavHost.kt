@@ -75,10 +75,16 @@ fun ArcaNavHost(
     val isAppLocked by appLockManager.isAppLocked.collectAsStateWithLifecycle()
     val appLockSettings by appLockManager.settings.collectAsStateWithLifecycle()
 
-    // Handle external ACTION_VIEW Intents
+    // Handle external ACTION_VIEW & notification deep-link Intents
     LaunchedEffect(incomingIntent) {
         val intent = incomingIntent ?: return@LaunchedEffect
-        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+        val navTarget = intent.getStringExtra(com.Hrshd1eux.filemanager.core.drop.server.ArcaDropService.EXTRA_NAVIGATE_DESTINATION)
+        if (navTarget == com.Hrshd1eux.filemanager.core.drop.server.ArcaDropService.DESTINATION_ARCA_DROP) {
+            navController.navigate(Screen.ArcaDrop()) {
+                launchSingleTop = true
+            }
+            onIntentHandled()
+        } else if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
             val uri = intent.data!!
             val filePath = withContext(Dispatchers.IO) {
                 ViewIntentResolver.resolveFilePath(context, uri)

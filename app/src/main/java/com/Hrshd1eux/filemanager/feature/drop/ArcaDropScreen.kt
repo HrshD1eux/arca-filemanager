@@ -1,9 +1,15 @@
 package com.Hrshd1eux.filemanager.feature.drop
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +34,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
@@ -71,6 +81,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +107,7 @@ import com.Hrshd1eux.filemanager.core.designsystem.VaultEmerald
 import com.Hrshd1eux.filemanager.core.drop.model.DropHistoryRetention
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivingFileProgress
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivingProgress
+import com.Hrshd1eux.filemanager.core.drop.model.DropSessionOutcome
 import com.Hrshd1eux.filemanager.core.drop.model.formatDropDurationMs
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -126,6 +138,42 @@ fun ArcaDropScreen(
     var showShareTextDialog by remember { mutableStateOf(false) }
     var showRetentionDialog by remember { mutableStateOf(false) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showAllLogs by remember { mutableStateOf(false) }
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                hasNotificationPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+        viewModel.startServer(context)
+    }
+
+    fun startDropWithNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startServer(context)
+        }
+    }
 
     LaunchedEffect(initialReceiveDirectory) {
         if (!initialReceiveDirectory.isNullOrBlank()) {
@@ -133,7 +181,7 @@ fun ArcaDropScreen(
         }
         viewModel.refreshLanIp()
         if (autoStart && !state.isRunning) {
-            viewModel.startServer(context)
+            startDropWithNotificationPermission()
         }
     }
 
@@ -377,7 +425,7 @@ fun ArcaDropScreen(
                         Button(
                             onClick = {
                                 if (state.isRunning) viewModel.stopServer(context)
-                                else viewModel.startServer(context)
+                                else startDropWithNotificationPermission()
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (state.isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
@@ -404,6 +452,48 @@ fun ArcaDropScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Enable notifications to track live % and ETA in the background.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            }
+                                            runCatching { context.startActivity(settingsIntent) }.onFailure {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(
+                                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                            Uri.fromParts("package", context.packageName, null)
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("Enable", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -681,21 +771,50 @@ fun ArcaDropScreen(
                                 }
                             }
 
-                            state.receivedFiles.take(15).forEach { received ->
+                            state.receivedFiles.take(20).forEach { received ->
+                                val speedPart = if (received.avgSpeedBytesPerSec > 0L) {
+                                    " • ${FileFormatter.formatFileSize(received.avgSpeedBytesPerSec)}/s"
+                                } else {
+                                    ""
+                                }
                                 val timingSuffix = if (received.durationMs > 0L) {
-                                    val speedPart = if (received.avgSpeedBytesPerSec > 0L) {
-                                        " • ${FileFormatter.formatFileSize(received.avgSpeedBytesPerSec)}/s"
-                                    } else {
-                                        ""
-                                    }
                                     " • in ${formatDropDurationMs(received.durationMs)}$speedPart"
                                 } else {
                                     ""
                                 }
+                                val (lineText, lineColor) = when (received.outcome) {
+                                    DropSessionOutcome.RECEIVED -> {
+                                        "• ${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)}$timingSuffix)" to
+                                            MaterialTheme.colorScheme.onSurface
+                                    }
+                                    DropSessionOutcome.SENT -> {
+                                        "Sent • ${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)}$timingSuffix)" to
+                                            MaterialTheme.colorScheme.primary
+                                    }
+                                    DropSessionOutcome.CANCELLED -> {
+                                        val pct = if (received.sizeBytes > 0L) {
+                                            ((received.bytesTransferred * 100L) / received.sizeBytes).toInt().coerceIn(0, 100)
+                                        } else {
+                                            0
+                                        }
+                                        val stoppedPart = if (received.durationMs > 0L) {
+                                            " • stopped at ${formatDropDurationMs(received.durationMs)}"
+                                        } else {
+                                            ""
+                                        }
+                                        "Cancelled • ${received.name} (${FileFormatter.formatFileSize(received.bytesTransferred)} / ${FileFormatter.formatFileSize(received.sizeBytes)} • $pct%$stoppedPart)" to
+                                            Color(0xFFD97706)
+                                    }
+                                    DropSessionOutcome.FAILED -> {
+                                        "Failed • ${received.name} (${FileFormatter.formatFileSize(received.bytesTransferred)} / ${FileFormatter.formatFileSize(received.sizeBytes)})" to
+                                            MaterialTheme.colorScheme.error
+                                    }
+                                }
                                 Text(
-                                    text = "• ${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)}$timingSuffix)",
+                                    text = lineText,
                                     style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
+                                    color = lineColor,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -800,9 +919,15 @@ fun ArcaDropScreen(
                             }
                         } else {
                             val dateFormat = remember { SimpleDateFormat("dd/MM/yy HH:mm:ss", Locale.getDefault()) }
+                            val visibleLogs = if (showAllLogs) state.logs else state.logs.take(30)
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                state.logs.take(30).forEach { log ->
+                                visibleLogs.forEach { log ->
                                     val dateFormatted = remember(log.timestampMs) { dateFormat.format(Date(log.timestampMs)) }
+                                    val entryColor = when {
+                                        log.isError -> MaterialTheme.colorScheme.error
+                                        log.message.startsWith("Cancelled ") -> Color(0xFFD97706)
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.Top,
@@ -817,8 +942,19 @@ fun ArcaDropScreen(
                                         Text(
                                             text = log.message,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            color = if (log.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                            color = entryColor,
                                             modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                if (state.logs.size > 30) {
+                                    TextButton(
+                                        onClick = { showAllLogs = !showAllLogs },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (showAllLogs) "Show recent 30" else "Show all (${state.logs.size})",
+                                            style = MaterialTheme.typography.labelSmall
                                         )
                                     }
                                 }

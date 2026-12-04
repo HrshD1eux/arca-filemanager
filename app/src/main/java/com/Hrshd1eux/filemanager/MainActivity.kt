@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.Hrshd1eux.filemanager.core.designsystem.ArcaTheme
+import com.Hrshd1eux.filemanager.core.drop.server.ArcaDropService
 import com.Hrshd1eux.filemanager.core.lock.manager.AppLockManager
 import com.Hrshd1eux.filemanager.core.navigation.ArcaNavHost
 import com.Hrshd1eux.filemanager.core.settings.model.ThemeMode
@@ -64,7 +65,7 @@ class MainActivity : ComponentActivity() {
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         registerReceiver(screenOffReceiver, filter)
 
-        if (intent?.action == Intent.ACTION_VIEW) {
+        if (isActionableIntent(intent)) {
             pendingIntentFlow.value = intent
         }
 
@@ -141,10 +142,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun isActionableIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return intent.action == Intent.ACTION_VIEW ||
+            intent.hasExtra(ArcaDropService.EXTRA_NAVIGATE_DESTINATION)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == Intent.ACTION_VIEW) {
+        if (isActionableIntent(intent)) {
             pendingIntentFlow.value = intent
         }
     }

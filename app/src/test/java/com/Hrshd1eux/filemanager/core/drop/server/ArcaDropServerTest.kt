@@ -1,5 +1,6 @@
 package com.Hrshd1eux.filemanager.core.drop.server
 
+import com.Hrshd1eux.filemanager.core.drop.model.DropSessionOutcome
 import com.Hrshd1eux.filemanager.core.drop.model.DropTransferItem
 import com.Hrshd1eux.filemanager.core.drop.model.formatDropDurationMs
 import org.junit.After
@@ -91,6 +92,7 @@ class ArcaDropServerTest {
         assertTrue("Portal should expose upload cancellation", portalHtml.contains("cancelUploadTask"))
         assertTrue("Portal should expose download cancellation", portalHtml.contains("cancelDownloadTask"))
         assertTrue("Portal should format millisecond completion times", portalHtml.contains("formatDurationMs"))
+        assertTrue("Portal should report transfer events to Android", portalHtml.contains("reportTransferEvent"))
         assertTrue("Shared text must be XSS-escaped", portalHtml.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
         assertFalse("Raw unescaped script tag must not appear", portalHtml.contains("<script>alert(1)</script>"))
 
@@ -639,14 +641,136 @@ class ArcaDropServerTest {
         }
     }
 
+    @Test
+    fun browserAbortChunkedUpload_logsCancellationAndRecordsSessionOutcome() {
+        data class EndedEvent(
+            val name: String,
+            val outcome: DropSessionOutcome,
+            val bytesTransferred: Long,
+            val totalBytes: Long,
+            val durationMs: Long
+        )
+        val logs = Collections.synchronizedList(mutableListOf<Pair<String, Boolean>>())
+        val endedEvents = Collections.synchronizedList(mutableListOf<EndedEvent>())
+        val isolatedServer = ArcaDropServer(
+            preferredPort = 0,
+            pinOverride = "482910",
+            receiveDirectoryProvider = { receiveDir },
+            itemsProvider = { emptyList() },
+            sharedTextProvider = { null },
+            ipAddressProvider = { "192.168.1.50" },
+            onLog = { msg, err -> logs.add(msg to err) },
+            onTransferEnded = { name, outcome, bytes, total, dur, _ ->
+                endedEvents.add(EndedEvent(name, outcome, bytes, total, dur))
+            }
+        )
+        isolatedServer.start()
+        try {
+            val initResp = sendRawHttp(
+                "POST /api/upload/init?filename=movie_cancel.mp4&size=100000 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                port = isolatedServer.effectivePort
+            )
+            assertEquals(200, initResp.statusCode)
+            val uploadId = Regex("\"uploadId\":\"([^\"]+)\"").find(initResp.body.toString(Charsets.UTF_8))!!.groupValues[1]
+
+            val partial = ByteArray(25_000) { 0x33 }
+            assertEquals(
+                200,
+                sendRawHttp(
+                    "POST /api/upload/chunk?id=$uploadId&offset=0 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: ${partial.size}\r\nConnection: close\r\n\r\n",
+                    partial,
+                    isolatedServer.effectivePort
+                ).statusCode
+            )
+
+            val abortResp = sendRawHttp(
+                "POST /api/upload/abort?id=$uploadId&name=movie_cancel.mp4&loaded=30000&total=100000&durationMs=4211 HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                port = isolatedServer.effectivePort
+            )
+            assertEquals(200, abortResp.statusCode)
+
+            val danglingTempFiles = receiveDir.listFiles()?.filter { it.name.startsWith(".arca_drop_chunk_") } ?: emptyList()
+            assertTrue(danglingTempFiles.isEmpty())
+            assertTrue(
+                "Expected cancellation log with movie_cancel.mp4 and 4s 211ms",
+                logs.any { (msg, err) -> !err && msg.startsWith("Cancelled receive: movie_cancel.mp4") && msg.contains("4s 211ms") }
+            )
+            val event = endedEvents.singleOrNull()
+            assertTrue(event != null)
+            assertEquals(DropSessionOutcome.CANCELLED, event!!.outcome)
+            assertEquals(30_000L, event.bytesTransferred)
+            assertEquals(100_000L, event.totalBytes)
+            assertEquals(4211L, event.durationMs)
+        } finally {
+            isolatedServer.stop()
+        }
+    }
+
+    @Test
+    fun browserTransferEventEndpoint_logsDownloadOutcomesAndDeduplicatesCancel() {
+        data class EndedEvent(
+            val name: String,
+            val outcome: DropSessionOutcome,
+            val bytesTransferred: Long,
+            val totalBytes: Long,
+            val durationMs: Long
+        )
+        val logs = Collections.synchronizedList(mutableListOf<Pair<String, Boolean>>())
+        val endedEvents = Collections.synchronizedList(mutableListOf<EndedEvent>())
+        val isolatedServer = ArcaDropServer(
+            preferredPort = 0,
+            pinOverride = "482910",
+            receiveDirectoryProvider = { receiveDir },
+            itemsProvider = { emptyList() },
+            sharedTextProvider = { null },
+            ipAddressProvider = { "192.168.1.50" },
+            onLog = { msg, err -> logs.add(msg to err) },
+            onTransferEnded = { name, outcome, bytes, total, dur, _ ->
+                endedEvents.add(EndedEvent(name, outcome, bytes, total, dur))
+            }
+        )
+        isolatedServer.start()
+        try {
+            fun postEvent(jsonBody: String): Int {
+                val bytes = jsonBody.toByteArray(Charsets.UTF_8)
+                return sendRawHttp(
+                    "POST /api/transfer/event HTTP/1.1\r\nHost: localhost\r\nX-Arca-Drop-Pin: 482910\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n",
+                    bytes,
+                    isolatedServer.effectivePort
+                ).statusCode
+            }
+
+            assertEquals(200, postEvent("""{"name":"archive.zip","direction":"SENT","status":"COMPLETED","loaded":50000,"total":50000,"durationMs":3245}"""))
+            assertEquals(200, postEvent("""{"name":"video.mp4","direction":"SENT","status":"CANCELLED","loaded":20000,"total":80000,"durationMs":7051,"uploadId":"dl-1"}"""))
+            // Duplicate cancel event with same uploadId must not duplicate log or session entry
+            assertEquals(200, postEvent("""{"name":"video.mp4","direction":"SENT","status":"CANCELLED","loaded":20000,"total":80000,"durationMs":7051,"uploadId":"dl-1"}"""))
+            assertEquals(200, postEvent("""{"name":"broken.zip","direction":"SENT","status":"FAILED","loaded":1000,"total":9000,"durationMs":500}"""))
+
+            assertEquals(3, endedEvents.size)
+            assertEquals(DropSessionOutcome.SENT, endedEvents[0].outcome)
+            assertEquals(DropSessionOutcome.CANCELLED, endedEvents[1].outcome)
+            assertEquals(DropSessionOutcome.FAILED, endedEvents[2].outcome)
+
+            assertTrue(logs.any { (msg, err) -> !err && msg.contains("Saved in browser: archive.zip") && msg.contains("3s 245ms") })
+            assertTrue(logs.any { (msg, err) -> !err && msg.startsWith("Cancelled send: video.mp4") && msg.contains("25%") && msg.contains("7s 051ms") })
+            assertTrue(logs.any { (msg, err) -> err && msg.startsWith("Send failed: broken.zip") })
+        } finally {
+            isolatedServer.stop()
+        }
+    }
+
     private data class RawHttpResponse(
         val statusCode: Int,
         val headers: Map<String, String>,
         val body: ByteArray
     )
 
-    private fun sendRawHttp(header: String, body: ByteArray = ByteArray(0)): RawHttpResponse {
-        Socket("127.0.0.1", server.effectivePort).use { socket ->
+    private fun sendRawHttp(
+        header: String,
+        body: ByteArray = ByteArray(0),
+        port: Int = server.effectivePort
+    ): RawHttpResponse {
+        Socket("127.0.0.1", port).use { socket ->
             socket.soTimeout = 5000
             val out = socket.getOutputStream()
             out.write(header.toByteArray(Charsets.US_ASCII))

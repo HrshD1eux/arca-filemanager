@@ -31,13 +31,22 @@ fun formatDropDurationMs(durationMs: Long): String {
     }
 }
 
+enum class DropSessionOutcome {
+    RECEIVED,
+    SENT,
+    CANCELLED,
+    FAILED
+}
+
 data class DropReceivedFile(
     val name: String,
     val savedPath: String,
     val sizeBytes: Long,
     val durationMs: Long = 0L,
     val avgSpeedBytesPerSec: Long = 0L,
-    val timestampMs: Long = System.currentTimeMillis()
+    val timestampMs: Long = System.currentTimeMillis(),
+    val outcome: DropSessionOutcome = DropSessionOutcome.RECEIVED,
+    val bytesTransferred: Long = sizeBytes
 )
 
 data class DropReceivedText(

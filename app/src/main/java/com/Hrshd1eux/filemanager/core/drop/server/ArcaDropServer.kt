@@ -7,8 +7,11 @@ import android.graphics.BitmapFactory
 import android.media.MediaScannerConnection
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivingFileProgress
 import com.Hrshd1eux.filemanager.core.drop.model.DropReceivingProgress
+import com.Hrshd1eux.filemanager.core.drop.model.DropSessionOutcome
 import com.Hrshd1eux.filemanager.core.drop.model.DropTransferItem
 import com.Hrshd1eux.filemanager.core.drop.model.formatDropDurationMs
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import com.Hrshd1eux.filemanager.core.network.util.LocalLanNetworkUtil
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +75,14 @@ class ArcaDropServer(
     private val onReceivingProgress: (DropReceivingProgress?) -> Unit = {},
     private val onActiveConnectionsChanged: (Int) -> Unit = {},
     private val onLog: (message: String, isError: Boolean) -> Unit = { _, _ -> },
+    private val onTransferEnded: (
+        name: String,
+        outcome: DropSessionOutcome,
+        bytesTransferred: Long,
+        totalBytes: Long,
+        durationMs: Long,
+        savedPath: String
+    ) -> Unit = { _, _, _, _, _, _ -> },
     private val onIdleTimeout: () -> Unit = {}
 ) {
     companion object {
@@ -85,7 +96,9 @@ class ArcaDropServer(
         private const val PROGRESS_THROTTLE_MS = 200L
         private const val MAX_HEADER_LINE_BYTES = 16_384
         private const val MAX_TEXT_BODY_BYTES = 262_144L
+        private const val MAX_EVENT_BODY_BYTES = 8_192L
         private const val COOKIE_NAME = "arca_drop_pin"
+        private val eventJson = Json { ignoreUnknownKeys = true }
 
         fun generatePin(): String {
             val random = SecureRandom()
@@ -129,6 +142,17 @@ class ArcaDropServer(
         val finalized = AtomicBoolean(false)
         val aborted = AtomicBoolean(false)
     }
+
+    @Serializable
+    private data class DropClientEventPayload(
+        val name: String = "",
+        val direction: String = "SENT",
+        val status: String = "COMPLETED",
+        val loaded: Long = 0L,
+        val total: Long = 0L,
+        val durationMs: Long = 0L,
+        val uploadId: String? = null
+    )
 
     private class LegacyUploadTracker(
         val id: String,
@@ -236,14 +260,37 @@ class ArcaDropServer(
         onLog("ARCA Drop server stopped", false)
     }
 
-    private fun recordCancelledUploadId(uploadId: String) {
-        synchronized(cancelledUploadIds) {
-            if (cancelledUploadIds.size >= 128) {
-                val first = cancelledUploadIds.firstOrNull()
-                if (first != null) cancelledUploadIds.remove(first)
+    private fun recordCancelledUploadId(uploadId: String): Boolean {
+        return synchronized(cancelledUploadIds) {
+            if (uploadId in cancelledUploadIds) {
+                false
+            } else {
+                if (cancelledUploadIds.size >= 128) {
+                    val first = cancelledUploadIds.firstOrNull()
+                    if (first != null) cancelledUploadIds.remove(first)
+                }
+                cancelledUploadIds.add(uploadId)
+                true
             }
-            cancelledUploadIds.add(uploadId)
         }
+    }
+
+    private fun logAndRecordCancellation(
+        name: String,
+        directionWord: String,
+        bytesTransferred: Long,
+        totalBytes: Long,
+        durationMs: Long
+    ) {
+        val safeTotal = totalBytes.coerceAtLeast(bytesTransferred).coerceAtLeast(0L)
+        val safeBytes = bytesTransferred.coerceIn(0L, safeTotal)
+        val safeDur = durationMs.coerceAtLeast(0L)
+        val pct = if (safeTotal > 0L) ((safeBytes * 100L) / safeTotal).toInt().coerceIn(0, 100) else 0
+        onLog(
+            "Cancelled $directionWord: $name (${FileFormatter.formatFileSize(safeBytes)} / ${FileFormatter.formatFileSize(safeTotal)} • $pct%) at ${formatDropDurationMs(safeDur)}",
+            false
+        )
+        onTransferEnded(name, DropSessionOutcome.CANCELLED, safeBytes, safeTotal, safeDur, "")
     }
 
     fun cancelUpload(uploadId: String): Boolean {
@@ -251,18 +298,25 @@ class ArcaDropServer(
         if (chunkSession != null) {
             recordCancelledUploadId(uploadId)
             chunkSession.aborted.set(true)
+            val received = chunkSession.bytesReceived.get()
+            val total = chunkSession.totalSize
+            val durMs = (System.currentTimeMillis() - chunkSession.startTimeMs).coerceAtLeast(0L)
             runCatching { chunkSession.channel.close() }
             runCatching { chunkSession.raf.close() }
             runCatching { chunkSession.tempFile.delete() }
-            onLog("Cancelled transfer: ${chunkSession.cleanName}", false)
+            logAndRecordCancellation(chunkSession.cleanName, "receive", received, total, durMs)
             emitAggregatedReceivingProgress(force = true)
             return true
         }
         val legacy = activeLegacyUploads.remove(uploadId)
         if (legacy != null) {
+            recordCancelledUploadId(uploadId)
             legacy.aborted.set(true)
+            val received = legacy.bytesReceived.get()
+            val total = legacy.totalSize
+            val durMs = (System.currentTimeMillis() - legacy.startTimeMs).coerceAtLeast(0L)
             runCatching { legacy.socket?.close() }
-            onLog("Cancelled transfer: ${legacy.fileName}", false)
+            logAndRecordCancellation(legacy.fileName, "receive", received, total, durMs)
             emitAggregatedReceivingProgress(force = true)
             return true
         }
@@ -676,7 +730,15 @@ class ArcaDropServer(
                         }
                         val uploadId = queryParams["id"]
                         if (!uploadId.isNullOrBlank()) {
-                            handleChunkedUploadAbort(uploadId)
+                            handleChunkedUploadAbort(
+                                uploadId = uploadId,
+                                clientName = queryParams["name"],
+                                clientLoaded = queryParams["loaded"]?.toLongOrNull(),
+                                clientTotal = queryParams["total"]?.toLongOrNull(),
+                                clientDurationMs = queryParams["durationMs"]?.toLongOrNull(),
+                                reason = queryParams["reason"],
+                                silent = queryParams["silent"] == "1"
+                            )
                         }
                         sendBytes(
                             output = output,
@@ -688,6 +750,16 @@ class ArcaDropServer(
                         )
                     }
 
+                    method == "POST" && path == "/api/transfer/event" -> {
+                        val contentLength = headers["content-length"]?.toLongOrNull()
+                        if (contentLength == null || contentLength <= 0L || contentLength > MAX_EVENT_BODY_BYTES) {
+                            sendSimpleResponse(output, 400, "Bad Request", "Invalid transfer event payload")
+                            canContinueSocket = false
+                        } else {
+                            canContinueSocket = handleTransferEvent(contentLength, input, output, keepAlive)
+                        }
+                    }
+
                     method == "POST" && path == "/upload" -> {
                         val contentLength = headers["content-length"]?.toLongOrNull()
                         if (contentLength == null || contentLength < 0L) {
@@ -695,7 +767,8 @@ class ArcaDropServer(
                             canContinueSocket = false
                         } else {
                             val filename = queryParams["filename"]
-                            canContinueSocket = handleUpload(filename, contentLength, input, output, keepAlive, socket)
+                            val clientUploadId = queryParams["uploadId"]
+                            canContinueSocket = handleUpload(filename, contentLength, input, output, keepAlive, socket, clientUploadId)
                         }
                     }
 
@@ -851,8 +924,9 @@ class ArcaDropServer(
                 onTransferProgress(pendingDelta, 0L)
             }
             output.flush()
-            if (copied > 0L && (!isPartial || startByte == 0L)) {
+            if (copied > 0L && !isPartial && !inlineRequested) {
                 val durMs = (System.currentTimeMillis() - sendStartMs).coerceAtLeast(1L)
+                onTransferEnded(item.name, DropSessionOutcome.SENT, copied, totalSize, durMs, "")
                 onLog("Sent ${item.name} (${FileFormatter.formatFileSize(copied)}) in ${formatDropDurationMs(durMs)}", false)
             }
             return keepAlive && copied == lengthToSend
@@ -864,8 +938,9 @@ class ArcaDropServer(
             return false
         }
 
+        val uriSendStartMs = System.currentTimeMillis()
         var pendingDelta = 0L
-        var lastProgressFlushMs = System.currentTimeMillis()
+        var lastProgressFlushMs = uriSendStartMs
         var copied = 0L
         inputStream.use { rawIn ->
             skipFully(rawIn, startByte)
@@ -883,8 +958,10 @@ class ArcaDropServer(
                 onTransferProgress(pendingDelta, 0L)
             }
             output.flush()
-            if (copied > 0L && (!isPartial || startByte == 0L)) {
-                onLog("Sent ${item.name} (${FileFormatter.formatFileSize(copied)})", false)
+            if (copied > 0L && !isPartial && !inlineRequested) {
+                val durMs = (System.currentTimeMillis() - uriSendStartMs).coerceAtLeast(1L)
+                onTransferEnded(item.name, DropSessionOutcome.SENT, copied, totalSize, durMs, "")
+                onLog("Sent ${item.name} (${FileFormatter.formatFileSize(copied)}) in ${formatDropDurationMs(durMs)}", false)
             }
         }
         return keepAlive && copied == lengthToSend
@@ -1159,11 +1236,22 @@ class ArcaDropServer(
                 keepAlive
             }
         } catch (e: Exception) {
-            if (session.aborted.get()) {
+            if (session.aborted.get() || uploadId in cancelledUploadIds) {
                 runCatching { sendSimpleResponse(output, 410, "Gone", "Upload cancelled by receiver") }
                 return false
             }
+            if (!chunkSessions.containsKey(uploadId)) {
+                return false
+            }
             onLog("Chunk write error for ${session.cleanName}: ${e.message ?: "I/O error"}", true)
+            onTransferEnded(
+                session.cleanName,
+                DropSessionOutcome.FAILED,
+                session.bytesReceived.get(),
+                session.totalSize,
+                (System.currentTimeMillis() - session.startTimeMs).coerceAtLeast(0L),
+                ""
+            )
             sendSimpleResponse(output, 500, "Internal Server Error", "Chunk write failed")
             false
         }
@@ -1207,6 +1295,14 @@ class ArcaDropServer(
                 runCatching { session.raf.close() }
                 runCatching { session.tempFile.delete() }
                 onLog("Chunked upload incomplete or missing ranges for ${session.cleanName}", true)
+                onTransferEnded(
+                    session.cleanName,
+                    DropSessionOutcome.FAILED,
+                    session.bytesReceived.get(),
+                    session.totalSize,
+                    (System.currentTimeMillis() - session.startTimeMs).coerceAtLeast(0L),
+                    ""
+                )
                 sendSimpleResponse(output, 400, "Bad Request", "Incomplete file chunks", keepAlive)
                 return
             }
@@ -1246,6 +1342,14 @@ class ArcaDropServer(
             runCatching { session.raf.close() }
             runCatching { session.tempFile.delete() }
             onLog("Finalize error for ${session.cleanName}: ${e.message ?: "I/O error"}", true)
+            onTransferEnded(
+                session.cleanName,
+                DropSessionOutcome.FAILED,
+                session.bytesReceived.get(),
+                session.totalSize,
+                (System.currentTimeMillis() - session.startTimeMs).coerceAtLeast(0L),
+                ""
+            )
             sendSimpleResponse(output, 500, "Internal Server Error", "Failed to save file", keepAlive)
         } finally {
             emitAggregatedReceivingProgress(force = true)
@@ -1268,13 +1372,80 @@ class ArcaDropServer(
         return coveredUntil >= totalSize
     }
 
-    private fun handleChunkedUploadAbort(uploadId: String) {
-        val session = chunkSessions.remove(uploadId) ?: return
-        session.aborted.set(true)
-        runCatching { session.channel.close() }
-        runCatching { session.raf.close() }
-        runCatching { session.tempFile.delete() }
-        emitAggregatedReceivingProgress(force = true)
+    private fun handleChunkedUploadAbort(
+        uploadId: String,
+        clientName: String? = null,
+        clientLoaded: Long? = null,
+        clientTotal: Long? = null,
+        clientDurationMs: Long? = null,
+        reason: String? = null,
+        silent: Boolean = false
+    ) {
+        val isFailed = reason.equals("failed", ignoreCase = true)
+        val session = chunkSessions.remove(uploadId)
+        if (session != null) {
+            recordCancelledUploadId(uploadId)
+            session.aborted.set(true)
+            runCatching { session.channel.close() }
+            runCatching { session.raf.close() }
+            runCatching { session.tempFile.delete() }
+            val received = maxOf(session.bytesReceived.get(), clientLoaded ?: 0L).coerceIn(0L, session.totalSize.coerceAtLeast(0L))
+            val total = maxOf(session.totalSize, clientTotal ?: 0L)
+            val durMs = (clientDurationMs ?: (System.currentTimeMillis() - session.startTimeMs)).coerceAtLeast(0L)
+            if (!silent) {
+                if (isFailed) {
+                    onLog(
+                        "Receive failed: ${session.cleanName} (${FileFormatter.formatFileSize(received)} / ${FileFormatter.formatFileSize(total)})",
+                        true
+                    )
+                    onTransferEnded(session.cleanName, DropSessionOutcome.FAILED, received, total, durMs, "")
+                } else {
+                    logAndRecordCancellation(session.cleanName, "receive", received, total, durMs)
+                }
+            }
+            emitAggregatedReceivingProgress(force = true)
+            return
+        }
+
+        val legacy = activeLegacyUploads.remove(uploadId)
+        if (legacy != null) {
+            recordCancelledUploadId(uploadId)
+            legacy.aborted.set(true)
+            val received = maxOf(legacy.bytesReceived.get(), clientLoaded ?: 0L).coerceIn(0L, legacy.totalSize.coerceAtLeast(0L))
+            val total = maxOf(legacy.totalSize, clientTotal ?: 0L)
+            val durMs = (clientDurationMs ?: (System.currentTimeMillis() - legacy.startTimeMs)).coerceAtLeast(0L)
+            runCatching { legacy.socket?.close() }
+            if (!silent) {
+                if (isFailed) {
+                    onLog(
+                        "Receive failed: ${legacy.fileName} (${FileFormatter.formatFileSize(received)} / ${FileFormatter.formatFileSize(total)})",
+                        true
+                    )
+                    onTransferEnded(legacy.fileName, DropSessionOutcome.FAILED, received, total, durMs, "")
+                } else {
+                    logAndRecordCancellation(legacy.fileName, "receive", received, total, durMs)
+                }
+            }
+            emitAggregatedReceivingProgress(force = true)
+            return
+        }
+
+        // Handle case where socket closed just before abort API landed
+        if (!silent && recordCancelledUploadId(uploadId) && !clientName.isNullOrBlank()) {
+            val clean = sanitizeUploadFilename(clientName)
+            val total = (clientTotal ?: clientLoaded ?: 0L).coerceAtLeast(0L)
+            val received = (clientLoaded ?: 0L).coerceIn(0L, total)
+            val durMs = (clientDurationMs ?: 0L).coerceAtLeast(0L)
+            if (isFailed) {
+                onLog(
+                    "Receive failed: $clean (${FileFormatter.formatFileSize(received)} / ${FileFormatter.formatFileSize(total)})",
+                    true
+                )
+                onTransferEnded(clean, DropSessionOutcome.FAILED, received, total, durMs, "")
+            } else {
+                logAndRecordCancellation(clean, "receive", received, total, durMs)
+            }
+        }
     }
 
     private fun handleUpload(
@@ -1283,7 +1454,8 @@ class ArcaDropServer(
         input: BufferedInputStream,
         output: BufferedOutputStream,
         keepAlive: Boolean,
-        clientSocket: Socket? = null
+        clientSocket: Socket? = null,
+        clientUploadId: String? = null
     ): Boolean {
         val targetDir = receiveDirectoryProvider()
         if (!targetDir.exists() && !targetDir.mkdirs()) {
@@ -1293,7 +1465,7 @@ class ArcaDropServer(
 
         val cleanName = sanitizeUploadFilename(rawFilename)
         val tempFile = File(targetDir, ".arca_drop_tmp_${UUID.randomUUID()}")
-        val uploadKey = UUID.randomUUID().toString()
+        val uploadKey = clientUploadId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val tracker = LegacyUploadTracker(id = uploadKey, fileName = cleanName, totalSize = contentLength, socket = clientSocket)
         activeLegacyUploads[uploadKey] = tracker
 
@@ -1326,10 +1498,13 @@ class ArcaDropServer(
                 onTransferProgress(0L, pendingProgressDelta)
             }
 
-            if (tracker.aborted.get() || receivedBytes != contentLength) {
+            val wasCancelled = tracker.aborted.get() || uploadKey in cancelledUploadIds
+            if (wasCancelled || receivedBytes != contentLength) {
                 tempFile.delete()
-                if (!tracker.aborted.get()) {
-                    onLog("Upload incomplete for $cleanName ($receivedBytes / $contentLength)", true)
+                if (!wasCancelled) {
+                    val durMs = (System.currentTimeMillis() - tracker.startTimeMs).coerceAtLeast(0L)
+                    onLog("Upload incomplete for $cleanName (${FileFormatter.formatFileSize(receivedBytes)} / ${FileFormatter.formatFileSize(contentLength)})", true)
+                    onTransferEnded(cleanName, DropSessionOutcome.FAILED, receivedBytes, contentLength, durMs, "")
                     sendSimpleResponse(output, 400, "Bad Request", "Incomplete upload stream")
                 }
                 return false
@@ -1362,8 +1537,11 @@ class ArcaDropServer(
             return keepAlive
         } catch (e: Exception) {
             tempFile.delete()
-            if (!tracker.aborted.get()) {
+            val wasCancelled = tracker.aborted.get() || uploadKey in cancelledUploadIds
+            if (!wasCancelled) {
+                val durMs = (System.currentTimeMillis() - tracker.startTimeMs).coerceAtLeast(0L)
                 onLog("Upload error for $cleanName: ${e.message ?: "I/O error"}", true)
+                onTransferEnded(cleanName, DropSessionOutcome.FAILED, receivedBytes, contentLength, durMs, "")
                 runCatching { sendSimpleResponse(output, 500, "Internal Server Error", "Upload failed") }
             }
             return false
@@ -1410,6 +1588,73 @@ class ArcaDropServer(
             statusText = "OK",
             contentType = "application/json; charset=utf-8",
             body = """{"received":true}""".toByteArray(Charsets.UTF_8),
+            keepAlive = keepAlive
+        )
+        return keepAlive
+    }
+
+    private fun handleTransferEvent(
+        contentLength: Long,
+        input: BufferedInputStream,
+        output: BufferedOutputStream,
+        keepAlive: Boolean
+    ): Boolean {
+        val baos = ByteArrayOutputStream(contentLength.toInt().coerceAtMost(8192))
+        val read = copyStreamWithLimit(input, baos, contentLength) { _ ->
+            lastActivityMs.set(System.currentTimeMillis())
+        }
+        if (read != contentLength) {
+            sendSimpleResponse(output, 400, "Bad Request", "Incomplete event payload")
+            return false
+        }
+        val payload = runCatching {
+            eventJson.decodeFromString<DropClientEventPayload>(baos.toString(Charsets.UTF_8.name()))
+        }.getOrNull()
+        if (payload == null || payload.name.isBlank()) {
+            sendSimpleResponse(output, 400, "Bad Request", "Malformed transfer event", keepAlive)
+            return keepAlive
+        }
+
+        val cleanName = sanitizeUploadFilename(payload.name)
+        val safeTotal = payload.total.coerceAtLeast(payload.loaded).coerceAtLeast(0L)
+        val safeLoaded = payload.loaded.coerceIn(0L, safeTotal)
+        val safeDur = payload.durationMs.coerceAtLeast(0L)
+        val statusUpper = payload.status.uppercase()
+        val directionWord = if (payload.direction.equals("RECEIVED", ignoreCase = true)) "receive" else "send"
+
+        val uploadIdTag = payload.uploadId?.takeIf { it.isNotBlank() }
+        val shouldSkipDuplicateCancel = statusUpper == "CANCELLED" && uploadIdTag != null && !recordCancelledUploadId(uploadIdTag)
+        if (!shouldSkipDuplicateCancel) {
+            when (statusUpper) {
+                "CANCELLED" -> {
+                    logAndRecordCancellation(cleanName, directionWord, safeLoaded, safeTotal, safeDur)
+                }
+                "FAILED" -> {
+                    val label = if (directionWord == "receive") "Receive failed" else "Send failed"
+                    onLog(
+                        "$label: $cleanName (${FileFormatter.formatFileSize(safeLoaded)} / ${FileFormatter.formatFileSize(safeTotal)})",
+                        true
+                    )
+                    onTransferEnded(cleanName, DropSessionOutcome.FAILED, safeLoaded, safeTotal, safeDur, "")
+                }
+                "COMPLETED" -> {
+                    if (directionWord == "send") {
+                        onLog(
+                            "Saved in browser: $cleanName (${FileFormatter.formatFileSize(safeLoaded)}) in ${formatDropDurationMs(safeDur)}",
+                            false
+                        )
+                        onTransferEnded(cleanName, DropSessionOutcome.SENT, safeLoaded, safeTotal, safeDur, "")
+                    }
+                }
+            }
+        }
+
+        sendBytes(
+            output = output,
+            statusCode = 200,
+            statusText = "OK",
+            contentType = "application/json; charset=utf-8",
+            body = """{"recorded":true}""".toByteArray(Charsets.UTF_8),
             keepAlive = keepAlive
         )
         return keepAlive
