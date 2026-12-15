@@ -140,7 +140,8 @@ fun OperationProgressDialog(
                     }
 
                     // Progress percentage pill
-                    val percentage = (animatedProgress * 100).toInt()
+                    val isIndeterminate = progress.totalBytes <= 0L && progress.totalFiles <= 0
+                    val percentage = (animatedProgress * 100).toInt().coerceIn(0, 100)
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -149,7 +150,7 @@ fun OperationProgressDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "$percentage%",
+                            text = if (isIndeterminate) "Working" else "$percentage%",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.3.sp,
@@ -169,15 +170,27 @@ fun OperationProgressDialog(
                 }
 
                 // Smooth Progress Bar
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                )
+                val isIndeterminateBar = progress.totalBytes <= 0L && progress.totalFiles <= 0
+                if (isIndeterminateBar) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                    )
+                }
 
                 // Telemetry Row
                 Row(

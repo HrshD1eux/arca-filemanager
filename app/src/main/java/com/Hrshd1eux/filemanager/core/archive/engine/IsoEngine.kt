@@ -18,7 +18,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import kotlin.coroutines.coroutineContext
 
-private const val BUFFER_SIZE = 64 * 1024
+private const val BUFFER_SIZE = 256 * 1024
 
 /**
  * Pure Java ISO disc image engine supporting ISO-9660 (ECMA-119, Joliet, Rock Ridge)
@@ -105,6 +105,11 @@ class IsoEngine(
                 val flatList = reader.convertTreeFilesToFlatList(allFiles)
                 ArchiveSafetyGuard.validateArchiveHeader(flatList.size)
 
+                val fileItems = flatList.filter { !it.isDirectory && it.getFullFileName('/').trimStart('/').removeSuffix("/").isNotEmpty() }
+                val totalFilesExpected = if (fileItems.isNotEmpty()) fileItems.size else flatList.size
+                val totalBytesExpected = fileItems.sumOf { it.size.coerceAtLeast(0L) }
+                val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
+
                 for (isoItem in flatList) {
                     coroutineContext.ensureActive()
 
@@ -112,59 +117,41 @@ class IsoEngine(
                     if (rawPath.isEmpty()) continue
 
                     val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(rawPath, destinationDir)
+                    val displayName = rawPath.substringAfterLast('/')
 
                     if (isoItem.isDirectory) {
                         validatedTarget.mkdirs()
                     } else {
                         val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
                         if (targetFile != null) {
-                            targetFile.parentFile?.mkdirs()
-                            var entryBytesWritten = 0L
-
-                            try {
-                                reader.getFileStream(isoItem).use { inputStream ->
-                                    FileOutputStream(targetFile).use { output ->
-                                        var len: Int
-                                        while (inputStream.read(buffer).also { len = it } != -1) {
-                                            coroutineContext.ensureActive()
-                                            entryBytesWritten += len
-                                            cumulativeBytes += len
-
-                                            ArchiveSafetyGuard.validateExpansionStream(
-                                                entryName = rawPath,
-                                                uncompressedBytesRead = entryBytesWritten,
-                                                compressedEntrySize = isoItem.size.coerceAtLeast(1L),
-                                                cumulativeUncompressedBytes = cumulativeBytes
-                                            )
-
-                                            output.write(buffer, 0, len)
+                            val activeIndex = (extractedFilesCount + 1).coerceAtMost(totalFilesExpected)
+                            reader.getFileStream(isoItem).use { inputStream ->
+                                cumulativeBytes = writeMonitoredArchiveEntry(
+                                    targetFile = targetFile,
+                                    entryName = rawPath,
+                                    compressedEntrySize = isoItem.size.coerceAtLeast(0L),
+                                    buffer = buffer,
+                                    cumulativeBytesStart = cumulativeBytes,
+                                    activeFileIndex = activeIndex,
+                                    displayName = displayName,
+                                    tracker = tracker,
+                                    afterWrite = {
+                                        isoItem.dateAsDate.ifPresent { date ->
+                                            targetFile.setLastModified(date.time)
                                         }
-                                    }
-                                }
-
-                                isoItem.dateAsDate.ifPresent { date ->
-                                    targetFile.setLastModified(date.time)
-                                }
-
-                                extractedFilesCount++
-                            } catch (e: Throwable) {
-                                if (targetFile.exists()) {
-                                    targetFile.delete()
-                                }
-                                throw e
+                                    },
+                                    readChunk = { buf -> inputStream.read(buf) }
+                                )
                             }
+                            extractedFilesCount++
+                            tracker.emit(
+                                bytesProcessed = cumulativeBytes,
+                                filesProcessed = extractedFilesCount,
+                                currentFileName = displayName,
+                                force = true
+                            )
                         }
                     }
-
-                    onProgress?.invoke(
-                        OperationProgress(
-                            bytesProcessed = cumulativeBytes,
-                            totalBytes = cumulativeBytes,
-                            filesProcessed = extractedFilesCount,
-                            totalFiles = flatList.count { !it.isDirectory },
-                            currentFileName = rawPath.substringAfterLast('/')
-                        )
-                    )
                 }
             }
 
@@ -173,7 +160,7 @@ class IsoEngine(
     }
 
     /**
-     * Extracts selected entries from the ISO disc image with conflict handling and safety validation.
+     * Extracts selected entries (files or whole selected folders) from the ISO disc image with conflict handling and safety validation.
      */
     suspend fun extractEntries(
         isoFile: File,
@@ -197,72 +184,57 @@ class IsoEngine(
                 val flatList = reader.convertTreeFilesToFlatList(allFiles)
                 ArchiveSafetyGuard.validateArchiveHeader(flatList.size)
 
-                for (isoItem in flatList) {
-                    coroutineContext.ensureActive()
-
+                val matchedItems = flatList.mapNotNull { isoItem ->
                     val rawPath = isoItem.getFullFileName('/').trimStart('/').removeSuffix("/")
-                    if (rawPath.isEmpty()) continue
+                    if (rawPath.isEmpty()) {
+                        null
+                    } else {
+                        val relTarget = ArchiveSelectionMatcher.resolveRelativeTarget(rawPath, isoItem.isDirectory, entryPaths)
+                        relTarget?.let { Triple(isoItem, rawPath, it) }
+                    }
+                }
+                val matchedFiles = matchedItems.filter { !it.first.isDirectory }
+                val totalFilesExpected = if (matchedFiles.isNotEmpty()) matchedFiles.size else matchedItems.size
+                val totalBytesExpected = matchedFiles.sumOf { it.first.size.coerceAtLeast(0L) }
+                val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
 
-                    val itemFileName = isoItem.fileName ?: rawPath.substringAfterLast('/')
+                for ((isoItem, rawPath, relTarget) in matchedItems) {
+                    coroutineContext.ensureActive()
+                    val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(relTarget, destinationDir)
+                    val displayName = relTarget.substringAfterLast('/')
 
-                    if (entryPaths.contains(rawPath) || entryPaths.contains(itemFileName)) {
-                        val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(
-                            rawPath.substringAfterLast('/'),
-                            destinationDir
-                        )
-
-                        if (isoItem.isDirectory) {
-                            validatedTarget.mkdirs()
-                        } else {
-                            val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
-                            if (targetFile != null) {
-                                targetFile.parentFile?.mkdirs()
-                                var entryBytesWritten = 0L
-
-                                try {
-                                    reader.getFileStream(isoItem).use { inputStream ->
-                                        FileOutputStream(targetFile).use { output ->
-                                            var len: Int
-                                            while (inputStream.read(buffer).also { len = it } != -1) {
-                                                coroutineContext.ensureActive()
-                                                entryBytesWritten += len
-                                                cumulativeBytes += len
-
-                                                ArchiveSafetyGuard.validateExpansionStream(
-                                                    entryName = rawPath,
-                                                    uncompressedBytesRead = entryBytesWritten,
-                                                    compressedEntrySize = isoItem.size.coerceAtLeast(1L),
-                                                    cumulativeUncompressedBytes = cumulativeBytes
-                                                )
-
-                                                output.write(buffer, 0, len)
-                                            }
+                    if (isoItem.isDirectory) {
+                        validatedTarget.mkdirs()
+                    } else {
+                        val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
+                        if (targetFile != null) {
+                            val activeIndex = (extractedFilesCount + 1).coerceAtMost(totalFilesExpected)
+                            reader.getFileStream(isoItem).use { inputStream ->
+                                cumulativeBytes = writeMonitoredArchiveEntry(
+                                    targetFile = targetFile,
+                                    entryName = rawPath,
+                                    compressedEntrySize = isoItem.size.coerceAtLeast(0L),
+                                    buffer = buffer,
+                                    cumulativeBytesStart = cumulativeBytes,
+                                    activeFileIndex = activeIndex,
+                                    displayName = displayName,
+                                    tracker = tracker,
+                                    afterWrite = {
+                                        isoItem.dateAsDate.ifPresent { date ->
+                                            targetFile.setLastModified(date.time)
                                         }
-                                    }
-
-                                    isoItem.dateAsDate.ifPresent { date ->
-                                        targetFile.setLastModified(date.time)
-                                    }
-
-                                    extractedFilesCount++
-                                } catch (e: Throwable) {
-                                    if (targetFile.exists()) {
-                                        targetFile.delete()
-                                    }
-                                    throw e
-                                }
+                                    },
+                                    readChunk = { buf -> inputStream.read(buf) }
+                                )
                             }
-                        }
-
-                        onProgress?.invoke(
-                            OperationProgress(
+                            extractedFilesCount++
+                            tracker.emit(
                                 bytesProcessed = cumulativeBytes,
-                                totalBytes = cumulativeBytes,
                                 filesProcessed = extractedFilesCount,
-                                totalFiles = entryPaths.size,
-                                currentFileName = rawPath.substringAfterLast('/')
+                                currentFileName = displayName,
+                                force = true
                             )
-                        )
+                        }
                     }
                 }
             }

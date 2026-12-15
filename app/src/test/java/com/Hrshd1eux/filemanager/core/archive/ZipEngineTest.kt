@@ -2,8 +2,11 @@ package com.Hrshd1eux.filemanager.core.archive
 
 import com.Hrshd1eux.filemanager.core.archive.engine.ZipEngine
 import com.Hrshd1eux.filemanager.core.operations.model.ConflictResolution
+import com.Hrshd1eux.filemanager.core.operations.model.OperationProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.CompressionMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -227,5 +230,82 @@ class ZipEngineTest {
         assertEquals(0, props.totalFolders)
         assertTrue(props.uncompressedSize > 0)
         assertTrue(props.compressedSize > 0)
+    }
+
+    @Test
+    fun extractAll_multiFileArchive_reportsTrueTotalBytesAndIncrementalProgress() = runTest {
+        val showDir = tempFolder.newFolder("Show")
+        File(showDir, "ep1.bin").writeBytes(ByteArray(100 * 1024) { 0x11 })
+        File(showDir, "ep2.bin").writeBytes(ByteArray(200 * 1024) { 0x22 })
+        File(showDir, "ep3.bin").writeBytes(ByteArray(300 * 1024) { 0x33 })
+
+        val zipFile = File(tempFolder.root, "Show.zip")
+        zipEngine.createZip(listOf(showDir), zipFile)
+
+        val progressEvents = mutableListOf<OperationProgress>()
+        val extractDir = tempFolder.newFolder("out_show")
+        val result = zipEngine.extractAll(
+            zipFile = zipFile,
+            destinationDir = extractDir,
+            onProgress = { progressEvents.add(it) }
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals(3, result.getOrNull())
+        assertTrue(File(extractDir, "Show/ep1.bin").exists())
+        assertTrue(File(extractDir, "Show/ep2.bin").exists())
+        assertTrue(File(extractDir, "Show/ep3.bin").exists())
+
+        val expectedTotalBytes = 600L * 1024L
+        assertTrue("Expected multiple progress emissions", progressEvents.size >= 4)
+        assertTrue(
+            "Every event must carry the real archive totalBytes ($expectedTotalBytes), not clamp to bytesProcessed",
+            progressEvents.all { it.totalBytes == expectedTotalBytes && it.totalFiles == 3 }
+        )
+        assertTrue(
+            "Intermediate progress after partial extraction must remain strictly below 100%",
+            progressEvents.any { it.bytesProcessed > 0L && it.bytesProcessed < expectedTotalBytes && it.progressRatio < 1.0f }
+        )
+        assertEquals(expectedTotalBytes, progressEvents.last().bytesProcessed)
+        assertEquals(1.0f, progressEvents.last().progressRatio, 0.0001f)
+    }
+
+    @Test
+    fun extractEntries_selectedFolder_extractsAllDescendantFiles() = runTest {
+        val rootDir = tempFolder.newFolder("Season1")
+        val nestedDir = File(rootDir, "Extras").apply { mkdirs() }
+        File(rootDir, "ep1.mkv").writeText("video-1")
+        File(rootDir, "ep2.mkv").writeText("video-2")
+        File(nestedDir, "trailer.mkv").writeText("trailer")
+
+        val zipFile = File(tempFolder.root, "Season1.zip")
+        zipEngine.createZip(listOf(rootDir), zipFile)
+
+        val destDir = tempFolder.newFolder("selected_folder_out")
+        val res = zipEngine.extractEntries(zipFile, setOf("Season1"), destDir)
+        assertTrue(res.isSuccess)
+        assertEquals(3, res.getOrNull())
+        assertEquals("video-1", File(destDir, "Season1/ep1.mkv").readText())
+        assertEquals("video-2", File(destDir, "Season1/ep2.mkv").readText())
+        assertEquals("trailer", File(destDir, "Season1/Extras/trailer.mkv").readText())
+    }
+
+    @Test
+    fun extractAll_storedLargeEntry_doesNotFalseTriggerZipBombGuard() = runTest {
+        val bigRawFile = tempFolder.newFile("big_stored.bin").apply {
+            writeBytes(ByteArray(11 * 1024 * 1024) { 0x2A })
+        }
+        val storedZip = File(tempFolder.root, "stored_11mb.zip")
+        val params = ZipParameters().apply {
+            compressionMethod = CompressionMethod.STORE
+            fileNameInZip = "big_stored.bin"
+        }
+        net.lingala.zip4j.ZipFile(storedZip).addFile(bigRawFile, params)
+
+        val destDir = tempFolder.newFolder("out_stored")
+        val result = zipEngine.extractAll(storedZip, destDir)
+        assertTrue("Large STORED ZIP entry must extract without ZipBombException: ${result.exceptionOrNull()}", result.isSuccess)
+        assertEquals(1, result.getOrNull())
+        assertEquals(11L * 1024 * 1024, File(destDir, "big_stored.bin").length())
     }
 }

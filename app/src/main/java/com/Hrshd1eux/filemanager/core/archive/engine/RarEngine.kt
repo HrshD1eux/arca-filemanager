@@ -102,6 +102,106 @@ class RarEngine(
         entries.sortedWith(compareBy<ArchiveEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
     }
 
+    private suspend fun extractRarHeaderToFile(
+        arc: Archive,
+        header: FileHeader,
+        validatedTarget: File,
+        conflictResolution: ConflictResolution,
+        password: CharArray?,
+        cumulativeBytesStart: Long,
+        activeFileIndex: Int,
+        displayName: String,
+        tracker: ArchiveProgressTracker,
+        verifyIntegrity: Boolean
+    ): Pair<Long, Boolean> {
+        val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
+            ?: return cumulativeBytesStart to false
+        targetFile.parentFile?.mkdirs()
+
+        var entryBytesWritten = 0L
+        var cumulativeBytes = cumulativeBytesStart
+        val safePackSize = header.fullPackSize.coerceAtLeast(0L)
+
+        tracker.emit(
+            bytesProcessed = cumulativeBytes,
+            filesProcessed = activeFileIndex,
+            currentFileName = displayName,
+            force = true
+        )
+
+        try {
+            FileOutputStream(targetFile).use { fos ->
+                val monitoredOutput = object : OutputStream() {
+                    override fun write(b: Int) {
+                        fos.write(b)
+                        entryBytesWritten += 1
+                        cumulativeBytes += 1
+                        ArchiveSafetyGuard.validateExpansionStream(
+                            entryName = header.fileName,
+                            uncompressedBytesRead = entryBytesWritten,
+                            compressedEntrySize = safePackSize,
+                            cumulativeUncompressedBytes = cumulativeBytes
+                        )
+                        tracker.emit(
+                            bytesProcessed = cumulativeBytes,
+                            filesProcessed = activeFileIndex,
+                            currentFileName = displayName,
+                            force = false
+                        )
+                    }
+
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        fos.write(b, off, len)
+                        entryBytesWritten += len
+                        cumulativeBytes += len
+                        ArchiveSafetyGuard.validateExpansionStream(
+                            entryName = header.fileName,
+                            uncompressedBytesRead = entryBytesWritten,
+                            compressedEntrySize = safePackSize,
+                            cumulativeUncompressedBytes = cumulativeBytes
+                        )
+                        tracker.emit(
+                            bytesProcessed = cumulativeBytes,
+                            filesProcessed = activeFileIndex,
+                            currentFileName = displayName,
+                            force = false
+                        )
+                    }
+
+                    override fun flush() = fos.flush()
+                    override fun close() = fos.close()
+                }
+
+                arc.extractFile(header, monitoredOutput)
+            }
+
+            if (header.mTime != null) {
+                targetFile.setLastModified(header.mTime.time)
+            }
+
+            if (verifyIntegrity && header.fileCRC != 0) {
+                FileVerifier.verifyCrc(
+                    file = targetFile,
+                    expectedCrc = header.fileCRC.toLong() and 0xFFFFFFFFL,
+                    ioDispatcher = ioDispatcher
+                )
+            }
+            return cumulativeBytes to true
+        } catch (e: Throwable) {
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            if (header.isEncrypted || password != null) {
+                if (password == null || password.isEmpty()) {
+                    throw ArchivePasswordRequiredException("Archive entry '${header.fileName}' is password-protected. Password required.", e)
+                } else {
+                    throw ArchivePasswordRequiredException("Incorrect password for RAR archive.", e)
+                }
+            }
+            throw e
+        }
+    }
+
     /**
      * Extracts all files from the .rar archive into destination directory with full safety validation.
      */
@@ -132,6 +232,11 @@ class RarEngine(
                 val fileHeaders = arc.fileHeaders
                 ArchiveSafetyGuard.validateArchiveHeader(fileHeaders.size)
 
+                val nonDirHeaders = fileHeaders.filter { !it.isDirectory }
+                val totalFilesExpected = if (nonDirHeaders.isNotEmpty()) nonDirHeaders.size else fileHeaders.size
+                val totalBytesExpected = nonDirHeaders.sumOf { it.fullUnpackSize.coerceAtLeast(0L) }
+                val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
+
                 for (header in fileHeaders) {
                     coroutineContext.ensureActive()
 
@@ -141,88 +246,35 @@ class RarEngine(
 
                     val cleanPath = header.fileName.removeSuffix("/").removeSuffix("\\").replace('\\', '/')
                     val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(cleanPath, destinationDir)
+                    val displayName = cleanPath.substringAfterLast('/')
 
                     if (header.isDirectory) {
                         validatedTarget.mkdirs()
                     } else {
-                        val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
-                        if (targetFile != null) {
-                            targetFile.parentFile?.mkdirs()
-                            var entryBytesWritten = 0L
-
-                            try {
-                                FileOutputStream(targetFile).use { fos ->
-                                    val monitoredOutput = object : OutputStream() {
-                                        override fun write(b: Int) {
-                                            fos.write(b)
-                                            entryBytesWritten += 1
-                                            cumulativeBytes += 1
-                                            ArchiveSafetyGuard.validateExpansionStream(
-                                                entryName = header.fileName,
-                                                uncompressedBytesRead = entryBytesWritten,
-                                                compressedEntrySize = header.fullPackSize.coerceAtLeast(1L),
-                                                cumulativeUncompressedBytes = cumulativeBytes
-                                            )
-                                        }
-
-                                        override fun write(b: ByteArray, off: Int, len: Int) {
-                                            fos.write(b, off, len)
-                                            entryBytesWritten += len
-                                            cumulativeBytes += len
-                                            ArchiveSafetyGuard.validateExpansionStream(
-                                                entryName = header.fileName,
-                                                uncompressedBytesRead = entryBytesWritten,
-                                                compressedEntrySize = header.fullPackSize.coerceAtLeast(1L),
-                                                cumulativeUncompressedBytes = cumulativeBytes
-                                            )
-                                        }
-
-                                        override fun flush() = fos.flush()
-                                        override fun close() = fos.close()
-                                    }
-
-                                    arc.extractFile(header, monitoredOutput)
-                                }
-
-                                if (header.mTime != null) {
-                                    targetFile.setLastModified(header.mTime.time)
-                                }
-
-                                if (verifyIntegrity && header.fileCRC != 0) {
-                                    FileVerifier.verifyCrc(
-                                        file = targetFile,
-                                        expectedCrc = header.fileCRC.toLong() and 0xFFFFFFFFL,
-                                        ioDispatcher = ioDispatcher
-                                    )
-                                }
-
-                                extractedFilesCount++
-                            } catch (e: Throwable) {
-                                if (targetFile.exists()) {
-                                    targetFile.delete()
-                                }
-                                if (header.isEncrypted || password != null) {
-                                    val msg = e.message ?: ""
-                                    if (password == null || password.isEmpty()) {
-                                        throw ArchivePasswordRequiredException("Archive entry '${header.fileName}' is password-protected. Password required.", e)
-                                    } else {
-                                        throw ArchivePasswordRequiredException("Incorrect password for RAR archive.", e)
-                                    }
-                                }
-                                throw e
-                            }
-                        }
-                    }
-
-                    onProgress?.invoke(
-                        OperationProgress(
-                            bytesProcessed = cumulativeBytes,
-                            totalBytes = cumulativeBytes,
-                            filesProcessed = extractedFilesCount,
-                            totalFiles = fileHeaders.size,
-                            currentFileName = header.fileName.substringAfterLast('/').substringAfterLast('\\')
+                        val activeIndex = (extractedFilesCount + 1).coerceAtMost(totalFilesExpected)
+                        val (updatedCumulative, written) = extractRarHeaderToFile(
+                            arc = arc,
+                            header = header,
+                            validatedTarget = validatedTarget,
+                            conflictResolution = conflictResolution,
+                            password = password,
+                            cumulativeBytesStart = cumulativeBytes,
+                            activeFileIndex = activeIndex,
+                            displayName = displayName,
+                            tracker = tracker,
+                            verifyIntegrity = verifyIntegrity
                         )
-                    )
+                        cumulativeBytes = updatedCumulative
+                        if (written) {
+                            extractedFilesCount++
+                        }
+                        tracker.emit(
+                            bytesProcessed = cumulativeBytes,
+                            filesProcessed = extractedFilesCount,
+                            currentFileName = displayName,
+                            force = true
+                        )
+                    }
                 }
             }
 
@@ -243,7 +295,7 @@ class RarEngine(
     }
 
     /**
-     * Extracts selected entries from the .rar archive with conflict handling and safety validation.
+     * Extracts selected entries (files or whole selected folders) from the .rar archive with conflict handling and safety validation.
      */
     suspend fun extractEntries(
         rarFile: File,
@@ -273,102 +325,54 @@ class RarEngine(
                 val fileHeaders = arc.fileHeaders
                 ArchiveSafetyGuard.validateArchiveHeader(fileHeaders.size)
 
-                for (header in fileHeaders) {
+                val matchedHeaders = fileHeaders.mapNotNull { header ->
+                    val relTarget = ArchiveSelectionMatcher.resolveRelativeTarget(
+                        entryPath = header.fileName,
+                        isDirectory = header.isDirectory,
+                        selectedPaths = entryPaths
+                    )
+                    relTarget?.let { header to it }
+                }
+                val matchedFiles = matchedHeaders.filter { !it.first.isDirectory }
+                val totalFilesExpected = if (matchedFiles.isNotEmpty()) matchedFiles.size else matchedHeaders.size
+                val totalBytesExpected = matchedFiles.sumOf { it.first.fullUnpackSize.coerceAtLeast(0L) }
+                val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
+
+                for ((header, relativeTarget) in matchedHeaders) {
                     coroutineContext.ensureActive()
 
-                    val cleanPath = header.fileName.removeSuffix("/").removeSuffix("\\").replace('\\', '/')
-                    val rawName = header.fileName
+                    if (!header.isDirectory && header.isEncrypted && (password == null || password.isEmpty())) {
+                        throw ArchivePasswordRequiredException("Archive entry '${header.fileName}' is password-protected. Password required.")
+                    }
 
-                    if (entryPaths.contains(cleanPath) || entryPaths.contains(rawName)) {
-                        if (!header.isDirectory && header.isEncrypted && (password == null || password.isEmpty())) {
-                            throw ArchivePasswordRequiredException("Archive entry '${header.fileName}' is password-protected. Password required.")
-                        }
+                    val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(relativeTarget, destinationDir)
+                    val displayName = relativeTarget.substringAfterLast('/')
 
-                        val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(
-                            cleanPath.substringAfterLast('/'),
-                            destinationDir
+                    if (header.isDirectory) {
+                        validatedTarget.mkdirs()
+                    } else {
+                        val activeIndex = (extractedFilesCount + 1).coerceAtMost(totalFilesExpected)
+                        val (updatedCumulative, written) = extractRarHeaderToFile(
+                            arc = arc,
+                            header = header,
+                            validatedTarget = validatedTarget,
+                            conflictResolution = conflictResolution,
+                            password = password,
+                            cumulativeBytesStart = cumulativeBytes,
+                            activeFileIndex = activeIndex,
+                            displayName = displayName,
+                            tracker = tracker,
+                            verifyIntegrity = verifyIntegrity
                         )
-
-                        if (header.isDirectory) {
-                            validatedTarget.mkdirs()
-                        } else {
-                            val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
-                            if (targetFile != null) {
-                                targetFile.parentFile?.mkdirs()
-                                var entryBytesWritten = 0L
-
-                                try {
-                                    FileOutputStream(targetFile).use { fos ->
-                                        val monitoredOutput = object : OutputStream() {
-                                            override fun write(b: Int) {
-                                                fos.write(b)
-                                                entryBytesWritten += 1
-                                                cumulativeBytes += 1
-                                                ArchiveSafetyGuard.validateExpansionStream(
-                                                    entryName = header.fileName,
-                                                    uncompressedBytesRead = entryBytesWritten,
-                                                    compressedEntrySize = header.fullPackSize.coerceAtLeast(1L),
-                                                    cumulativeUncompressedBytes = cumulativeBytes
-                                                )
-                                            }
-
-                                            override fun write(b: ByteArray, off: Int, len: Int) {
-                                                fos.write(b, off, len)
-                                                entryBytesWritten += len
-                                                cumulativeBytes += len
-                                                ArchiveSafetyGuard.validateExpansionStream(
-                                                    entryName = header.fileName,
-                                                    uncompressedBytesRead = entryBytesWritten,
-                                                    compressedEntrySize = header.fullPackSize.coerceAtLeast(1L),
-                                                    cumulativeUncompressedBytes = cumulativeBytes
-                                                )
-                                            }
-
-                                            override fun flush() = fos.flush()
-                                            override fun close() = fos.close()
-                                        }
-
-                                        arc.extractFile(header, monitoredOutput)
-                                    }
-
-                                    if (header.mTime != null) {
-                                        targetFile.setLastModified(header.mTime.time)
-                                    }
-
-                                    if (verifyIntegrity && header.fileCRC != 0) {
-                                        FileVerifier.verifyCrc(
-                                            file = targetFile,
-                                            expectedCrc = header.fileCRC.toLong() and 0xFFFFFFFFL,
-                                            ioDispatcher = ioDispatcher
-                                        )
-                                    }
-
-                                    extractedFilesCount++
-                                } catch (e: Throwable) {
-                                    if (targetFile.exists()) {
-                                        targetFile.delete()
-                                    }
-                                    if (header.isEncrypted || password != null) {
-                                        val msg = e.message ?: ""
-                                        if (password == null || password.isEmpty()) {
-                                            throw ArchivePasswordRequiredException("Archive entry '${header.fileName}' is password-protected. Password required.", e)
-                                        } else {
-                                            throw ArchivePasswordRequiredException("Incorrect password for RAR archive.", e)
-                                        }
-                                    }
-                                    throw e
-                                }
-                            }
+                        cumulativeBytes = updatedCumulative
+                        if (written) {
+                            extractedFilesCount++
                         }
-
-                        onProgress?.invoke(
-                            OperationProgress(
-                                bytesProcessed = cumulativeBytes,
-                                totalBytes = cumulativeBytes,
-                                filesProcessed = extractedFilesCount,
-                                totalFiles = entryPaths.size,
-                                currentFileName = cleanPath.substringAfterLast('/')
-                            )
+                        tracker.emit(
+                            bytesProcessed = cumulativeBytes,
+                            filesProcessed = extractedFilesCount,
+                            currentFileName = displayName,
+                            force = true
                         )
                     }
                 }

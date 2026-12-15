@@ -29,7 +29,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import kotlin.coroutines.coroutineContext
 
-private const val BUFFER_SIZE = 64 * 1024
+private const val BUFFER_SIZE = 256 * 1024
 
 enum class ExtendedArchiveFormat(val displayName: String) {
     ARJ("ARJ Archive (Read-Only)"),
@@ -120,6 +120,8 @@ class ExtendedArchiveEngine(
         destinationDir: File,
         conflictResolution: ConflictResolution = ConflictResolution.RENAME_AUTO,
         verifyIntegrity: Boolean = false,
+        knownTotalBytes: Long = 0L,
+        knownTotalFiles: Int = 0,
         onProgress: ((OperationProgress) -> Unit)? = null
     ): Result<Int> = withContext(ioDispatcher) {
         runCatching {
@@ -133,6 +135,7 @@ class ExtendedArchiveEngine(
             var extractedFilesCount = 0
             var cumulativeBytes = 0L
             val buffer = ByteArray(BUFFER_SIZE)
+            val tracker = ArchiveProgressTracker(knownTotalBytes, knownTotalFiles, onProgress)
 
             openArchiveInputStream(archiveFile, format).use { ais ->
                 var rawEntry: ApacheArchiveEntry? = ais.nextEntry
@@ -146,57 +149,40 @@ class ExtendedArchiveEngine(
                     val cleanPath = rawEntry.name.replace('\\', '/').trimStart('/').removeSuffix("/")
                     if (cleanPath.isNotEmpty()) {
                         val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(cleanPath, destinationDir)
+                        val displayName = cleanPath.substringAfterLast('/')
 
                         if (rawEntry.isDirectory) {
                             validatedTarget.mkdirs()
                         } else {
                             val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
                             if (targetFile != null) {
-                                targetFile.parentFile?.mkdirs()
-                                var entryBytesWritten = 0L
-
-                                try {
-                                    FileOutputStream(targetFile).use { output ->
-                                        var len: Int
-                                        while (ais.read(buffer).also { len = it } != -1) {
-                                            coroutineContext.ensureActive()
-                                            entryBytesWritten += len
-                                            cumulativeBytes += len
-
-                                            ArchiveSafetyGuard.validateExpansionStream(
-                                                entryName = cleanPath,
-                                                uncompressedBytesRead = entryBytesWritten,
-                                                compressedEntrySize = rawEntry.size.coerceAtLeast(1L),
-                                                cumulativeUncompressedBytes = cumulativeBytes
-                                            )
-
-                                            output.write(buffer, 0, len)
+                                val activeIndex = extractedFilesCount + 1
+                                val currentEntry = rawEntry
+                                cumulativeBytes = writeMonitoredArchiveEntry(
+                                    targetFile = targetFile,
+                                    entryName = cleanPath,
+                                    compressedEntrySize = currentEntry.size.coerceAtLeast(0L),
+                                    buffer = buffer,
+                                    cumulativeBytesStart = cumulativeBytes,
+                                    activeFileIndex = activeIndex,
+                                    displayName = displayName,
+                                    tracker = tracker,
+                                    afterWrite = {
+                                        currentEntry.lastModifiedDate?.let { date ->
+                                            targetFile.setLastModified(date.time)
                                         }
-                                    }
-
-                                    rawEntry.lastModifiedDate?.let { date ->
-                                        targetFile.setLastModified(date.time)
-                                    }
-
-                                    extractedFilesCount++
-                                } catch (e: Throwable) {
-                                    if (targetFile.exists()) {
-                                        targetFile.delete()
-                                    }
-                                    throw e
-                                }
+                                    },
+                                    readChunk = { buf -> ais.read(buf) }
+                                )
+                                extractedFilesCount++
+                                tracker.emit(
+                                    bytesProcessed = cumulativeBytes,
+                                    filesProcessed = extractedFilesCount,
+                                    currentFileName = displayName,
+                                    force = true
+                                )
                             }
                         }
-
-                        onProgress?.invoke(
-                            OperationProgress(
-                                bytesProcessed = cumulativeBytes,
-                                totalBytes = cumulativeBytes,
-                                filesProcessed = extractedFilesCount,
-                                totalFiles = entryCount,
-                                currentFileName = cleanPath.substringAfterLast('/')
-                            )
-                        )
                     }
 
                     rawEntry = ais.nextEntry
@@ -208,7 +194,7 @@ class ExtendedArchiveEngine(
     }
 
     /**
-     * Extracts selected entries from the archive with conflict handling.
+     * Extracts selected entries (files or whole selected folders) from the archive with conflict handling.
      */
     suspend fun extractEntries(
         archiveFile: File,
@@ -216,6 +202,8 @@ class ExtendedArchiveEngine(
         destinationDir: File,
         conflictResolution: ConflictResolution = ConflictResolution.RENAME_AUTO,
         verifyIntegrity: Boolean = false,
+        knownTotalBytes: Long = 0L,
+        knownTotalFiles: Int = 0,
         onProgress: ((OperationProgress) -> Unit)? = null
     ): Result<Int> = withContext(ioDispatcher) {
         runCatching {
@@ -229,6 +217,7 @@ class ExtendedArchiveEngine(
             var extractedFilesCount = 0
             var cumulativeBytes = 0L
             val buffer = ByteArray(BUFFER_SIZE)
+            val tracker = ArchiveProgressTracker(knownTotalBytes, knownTotalFiles, onProgress)
 
             openArchiveInputStream(archiveFile, format).use { ais ->
                 var rawEntry: ApacheArchiveEntry? = ais.nextEntry
@@ -240,61 +229,44 @@ class ExtendedArchiveEngine(
                     ArchiveSafetyGuard.validateArchiveHeader(entryCount)
 
                     val cleanPath = rawEntry.name.replace('\\', '/').trimStart('/').removeSuffix("/")
-                    val fileName = cleanPath.substringAfterLast('/')
+                    val relTarget = ArchiveSelectionMatcher.resolveRelativeTarget(cleanPath, rawEntry.isDirectory, entryPaths)
 
-                    if (cleanPath.isNotEmpty() && (entryPaths.contains(cleanPath) || entryPaths.contains(fileName))) {
-                        val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(fileName, destinationDir)
+                    if (relTarget != null) {
+                        val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(relTarget, destinationDir)
+                        val displayName = relTarget.substringAfterLast('/')
 
                         if (rawEntry.isDirectory) {
                             validatedTarget.mkdirs()
                         } else {
                             val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
                             if (targetFile != null) {
-                                targetFile.parentFile?.mkdirs()
-                                var entryBytesWritten = 0L
-
-                                try {
-                                    FileOutputStream(targetFile).use { output ->
-                                        var len: Int
-                                        while (ais.read(buffer).also { len = it } != -1) {
-                                            coroutineContext.ensureActive()
-                                            entryBytesWritten += len
-                                            cumulativeBytes += len
-
-                                            ArchiveSafetyGuard.validateExpansionStream(
-                                                entryName = cleanPath,
-                                                uncompressedBytesRead = entryBytesWritten,
-                                                compressedEntrySize = rawEntry.size.coerceAtLeast(1L),
-                                                cumulativeUncompressedBytes = cumulativeBytes
-                                            )
-
-                                            output.write(buffer, 0, len)
+                                val activeIndex = extractedFilesCount + 1
+                                val currentEntry = rawEntry
+                                cumulativeBytes = writeMonitoredArchiveEntry(
+                                    targetFile = targetFile,
+                                    entryName = cleanPath,
+                                    compressedEntrySize = currentEntry.size.coerceAtLeast(0L),
+                                    buffer = buffer,
+                                    cumulativeBytesStart = cumulativeBytes,
+                                    activeFileIndex = activeIndex,
+                                    displayName = displayName,
+                                    tracker = tracker,
+                                    afterWrite = {
+                                        currentEntry.lastModifiedDate?.let { date ->
+                                            targetFile.setLastModified(date.time)
                                         }
-                                    }
-
-                                    rawEntry.lastModifiedDate?.let { date ->
-                                        targetFile.setLastModified(date.time)
-                                    }
-
-                                    extractedFilesCount++
-                                } catch (e: Throwable) {
-                                    if (targetFile.exists()) {
-                                        targetFile.delete()
-                                    }
-                                    throw e
-                                }
+                                    },
+                                    readChunk = { buf -> ais.read(buf) }
+                                )
+                                extractedFilesCount++
+                                tracker.emit(
+                                    bytesProcessed = cumulativeBytes,
+                                    filesProcessed = extractedFilesCount,
+                                    currentFileName = displayName,
+                                    force = true
+                                )
                             }
                         }
-
-                        onProgress?.invoke(
-                            OperationProgress(
-                                bytesProcessed = cumulativeBytes,
-                                totalBytes = cumulativeBytes,
-                                filesProcessed = extractedFilesCount,
-                                totalFiles = entryPaths.size,
-                                currentFileName = fileName
-                            )
-                        )
                     }
 
                     rawEntry = ais.nextEntry
@@ -439,7 +411,9 @@ class ExtendedArchiveEngine(
 
             var processedFiles = 0
             var processedBytes = 0L
+            val totalBytes = allFiles.sumOf { it.length() }
             val buffer = ByteArray(BUFFER_SIZE)
+            val tracker = ArchiveProgressTracker(totalBytes, allFiles.size.coerceAtLeast(1), onProgress)
 
             CpioArchiveOutputStream(
                 BufferedOutputStream(FileOutputStream(destinationCpio), BUFFER_SIZE),
@@ -463,28 +437,23 @@ class ExtendedArchiveEngine(
                         cos.putArchiveEntry(entry)
 
                         if (!isDir) {
+                            val activeIndex = (processedFiles + 1).coerceAtMost(allFiles.size.coerceAtLeast(1))
+                            tracker.emit(processedBytes, activeIndex, file.name, force = true)
                             FileInputStream(file).use { input ->
                                 var len: Int
                                 while (input.read(buffer).also { len = it } != -1) {
                                     coroutineContext.ensureActive()
                                     cos.write(buffer, 0, len)
                                     processedBytes += len
+                                    tracker.emit(processedBytes, activeIndex, file.name, force = false)
                                 }
                             }
                             processedFiles++
+                            cos.closeArchiveEntry()
+                            tracker.emit(processedBytes, processedFiles, file.name, force = true)
+                        } else {
+                            cos.closeArchiveEntry()
                         }
-
-                        cos.closeArchiveEntry()
-
-                        onProgress?.invoke(
-                            OperationProgress(
-                                bytesProcessed = processedBytes,
-                                totalBytes = processedBytes,
-                                filesProcessed = processedFiles,
-                                totalFiles = allFiles.size,
-                                currentFileName = file.name
-                            )
-                        )
                     }
                 }
             }

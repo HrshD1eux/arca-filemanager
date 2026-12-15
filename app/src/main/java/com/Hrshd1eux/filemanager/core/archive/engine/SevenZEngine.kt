@@ -33,7 +33,7 @@ import java.io.IOException
 import java.util.zip.CRC32
 import kotlin.coroutines.coroutineContext
 
-private const val BUFFER_SIZE = 8192
+private const val BUFFER_SIZE = 256 * 1024
 
 class SevenZEngine(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -161,64 +161,56 @@ class SevenZEngine(
             val buffer = ByteArray(BUFFER_SIZE)
 
             openSevenZFile(sevenZFile, password).use { szf ->
+                val headerEntries = szf.entries.toList()
+                ArchiveSafetyGuard.validateArchiveHeader(headerEntries.size)
+                val fileEntries = headerEntries.filter { !it.isDirectory }
+                val totalFilesExpected = if (fileEntries.isNotEmpty()) fileEntries.size else headerEntries.size
+                val totalBytesExpected = fileEntries.sumOf { it.size.coerceAtLeast(0L) }
+                val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
+
                 var entry: SevenZArchiveEntry? = szf.nextEntry
 
                 while (entry != null) {
                     coroutineContext.ensureActive()
 
                     val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(entry.name, destinationDir)
+                    val displayName = entry.name.trimEnd('/').substringAfterLast('/').substringAfterLast('\\')
 
                     if (entry.isDirectory) {
                         validatedTarget.mkdirs()
                     } else {
                         val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
                         if (targetFile != null) {
-                            targetFile.parentFile?.mkdirs()
-                            var entryBytesRead = 0L
-
-                            try {
-                                FileOutputStream(targetFile).use { output ->
-                                    var len: Int
-                                    while (szf.read(buffer).also { len = it } != -1) {
-                                        coroutineContext.ensureActive()
-                                        entryBytesRead += len
-                                        cumulativeBytes += len
-
-                                        ArchiveSafetyGuard.validateExpansionStream(
-                                            entryName = entry.name,
-                                            uncompressedBytesRead = entryBytesRead,
-                                            compressedEntrySize = entry.size.coerceAtLeast(1L),
-                                            cumulativeUncompressedBytes = cumulativeBytes
-                                        )
-
-                                        output.write(buffer, 0, len)
+                            val activeIndex = (extractedFilesCount + 1).coerceAtMost(totalFilesExpected)
+                            val currentEntry = entry
+                            cumulativeBytes = writeMonitoredArchiveEntry(
+                                targetFile = targetFile,
+                                entryName = currentEntry.name,
+                                compressedEntrySize = currentEntry.size.coerceAtLeast(0L),
+                                buffer = buffer,
+                                cumulativeBytesStart = cumulativeBytes,
+                                activeFileIndex = activeIndex,
+                                displayName = displayName,
+                                tracker = tracker,
+                                afterWrite = {
+                                    if (currentEntry.lastModifiedDate != null) {
+                                        targetFile.setLastModified(currentEntry.lastModifiedDate.time)
                                     }
-                                }
-                                if (entry.lastModifiedDate != null) {
-                                    targetFile.setLastModified(entry.lastModifiedDate.time)
-                                }
-                                if (verifyIntegrity && entry.hasCrc) {
-                                    FileVerifier.verifyCrc(targetFile, entry.crcValue, ioDispatcher)
-                                }
-                                extractedFilesCount++
-                            } catch (e: Throwable) {
-                                if (targetFile.exists()) {
-                                    targetFile.delete()
-                                }
-                                throw e
-                            }
+                                    if (verifyIntegrity && currentEntry.hasCrc) {
+                                        FileVerifier.verifyCrc(targetFile, currentEntry.crcValue, ioDispatcher)
+                                    }
+                                },
+                                readChunk = { buf -> szf.read(buf) }
+                            )
+                            extractedFilesCount++
+                            tracker.emit(
+                                bytesProcessed = cumulativeBytes,
+                                filesProcessed = extractedFilesCount,
+                                currentFileName = displayName,
+                                force = true
+                            )
                         }
                     }
-
-                    onProgress?.invoke(
-                        OperationProgress(
-                            bytesProcessed = cumulativeBytes,
-                            totalBytes = cumulativeBytes,
-                            filesProcessed = extractedFilesCount,
-                            totalFiles = extractedFilesCount,
-                            currentFileName = entry.name.substringAfterLast('/')
-                        )
-                    )
 
                     entry = szf.nextEntry
                 }
@@ -254,69 +246,59 @@ class SevenZEngine(
             val buffer = ByteArray(BUFFER_SIZE)
 
             openSevenZFile(sevenZFile, password).use { szf ->
+                val headerEntries = szf.entries.toList()
+                val matchedFiles = headerEntries.filter { h ->
+                    !h.isDirectory && ArchiveSelectionMatcher.resolveRelativeTarget(h.name, false, entryPaths) != null
+                }
+                val totalFilesExpected = matchedFiles.size.coerceAtLeast(entryPaths.size)
+                val totalBytesExpected = matchedFiles.sumOf { it.size.coerceAtLeast(0L) }
+                val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
+
                 var entry: SevenZArchiveEntry? = szf.nextEntry
 
                 while (entry != null) {
                     coroutineContext.ensureActive()
-                    val cleanPath = entry.name.removeSuffix("/").replace('\\', '/')
+                    val relTarget = ArchiveSelectionMatcher.resolveRelativeTarget(entry.name, entry.isDirectory, entryPaths)
 
-                    if (entryPaths.contains(cleanPath) || entryPaths.contains(entry.name)) {
-                        val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(
-                            entry.name.substringAfterLast('/'),
-                            destinationDir
-                        )
+                    if (relTarget != null) {
+                        val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(relTarget, destinationDir)
+                        val displayName = relTarget.substringAfterLast('/')
 
                         if (entry.isDirectory) {
                             validatedTarget.mkdirs()
                         } else {
                             val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
                             if (targetFile != null) {
-                                targetFile.parentFile?.mkdirs()
-                                var entryBytesRead = 0L
-
-                                try {
-                                    FileOutputStream(targetFile).use { output ->
-                                        var len: Int
-                                        while (szf.read(buffer).also { len = it } != -1) {
-                                            coroutineContext.ensureActive()
-                                            entryBytesRead += len
-                                            cumulativeBytes += len
-
-                                            ArchiveSafetyGuard.validateExpansionStream(
-                                                entryName = entry.name,
-                                                uncompressedBytesRead = entryBytesRead,
-                                                compressedEntrySize = entry.size.coerceAtLeast(1L),
-                                                cumulativeUncompressedBytes = cumulativeBytes
-                                            )
-
-                                            output.write(buffer, 0, len)
+                                val activeIndex = (extractedFilesCount + 1).coerceAtMost(totalFilesExpected)
+                                val currentEntry = entry
+                                cumulativeBytes = writeMonitoredArchiveEntry(
+                                    targetFile = targetFile,
+                                    entryName = currentEntry.name,
+                                    compressedEntrySize = currentEntry.size.coerceAtLeast(0L),
+                                    buffer = buffer,
+                                    cumulativeBytesStart = cumulativeBytes,
+                                    activeFileIndex = activeIndex,
+                                    displayName = displayName,
+                                    tracker = tracker,
+                                    afterWrite = {
+                                        if (currentEntry.lastModifiedDate != null) {
+                                            targetFile.setLastModified(currentEntry.lastModifiedDate.time)
                                         }
-                                    }
-                                    if (entry.lastModifiedDate != null) {
-                                        targetFile.setLastModified(entry.lastModifiedDate.time)
-                                    }
-                                    if (verifyIntegrity && entry.hasCrc) {
-                                        FileVerifier.verifyCrc(targetFile, entry.crcValue, ioDispatcher)
-                                    }
-                                    extractedFilesCount++
-                                } catch (e: Throwable) {
-                                    if (targetFile.exists()) {
-                                        targetFile.delete()
-                                    }
-                                    throw e
-                                }
+                                        if (verifyIntegrity && currentEntry.hasCrc) {
+                                            FileVerifier.verifyCrc(targetFile, currentEntry.crcValue, ioDispatcher)
+                                        }
+                                    },
+                                    readChunk = { buf -> szf.read(buf) }
+                                )
+                                extractedFilesCount++
+                                tracker.emit(
+                                    bytesProcessed = cumulativeBytes,
+                                    filesProcessed = extractedFilesCount,
+                                    currentFileName = displayName,
+                                    force = true
+                                )
                             }
                         }
-
-                        onProgress?.invoke(
-                            OperationProgress(
-                                bytesProcessed = cumulativeBytes,
-                                totalBytes = cumulativeBytes,
-                                filesProcessed = extractedFilesCount,
-                                totalFiles = entryPaths.size,
-                                currentFileName = entry.name.substringAfterLast('/')
-                            )
-                        )
                     }
 
                     entry = szf.nextEntry
@@ -507,6 +489,7 @@ class SevenZEngine(
         var bytesProcessed = 0L
         var filesProcessed = 0
         val buffer = ByteArray(BUFFER_SIZE)
+        val tracker = ArchiveProgressTracker(totalBytes, totalFiles.coerceAtLeast(1), onProgress)
 
         for (source in sources) {
             coroutineContext.ensureActive()
@@ -523,29 +506,27 @@ class SevenZEngine(
                     out.putArchiveEntry(entry)
 
                     if (file.isFile) {
+                        val activeIndex = (filesProcessed + 1).coerceAtMost(totalFiles.coerceAtLeast(1))
+                        tracker.emit(bytesProcessed, activeIndex, file.name, force = true)
                         FileInputStream(file).use { fis ->
                             var len: Int
                             while (fis.read(buffer).also { len = it } != -1) {
                                 coroutineContext.ensureActive()
                                 out.write(buffer, 0, len)
                                 bytesProcessed += len
+                                tracker.emit(bytesProcessed, activeIndex, file.name, force = false)
                             }
                         }
                         filesProcessed++
+                        out.closeArchiveEntry()
+                        tracker.emit(bytesProcessed, filesProcessed, file.name, force = true)
+                    } else {
+                        out.closeArchiveEntry()
                     }
-                    out.closeArchiveEntry()
-
-                    onProgress?.invoke(
-                        OperationProgress(
-                            bytesProcessed = bytesProcessed,
-                            totalBytes = totalBytes,
-                            filesProcessed = filesProcessed,
-                            totalFiles = totalFiles,
-                            currentFileName = file.name
-                        )
-                    )
                 }
             } else if (source.isFile) {
+                val activeIndex = (filesProcessed + 1).coerceAtMost(totalFiles.coerceAtLeast(1))
+                tracker.emit(bytesProcessed, activeIndex, source.name, force = true)
                 val entry = out.createArchiveEntry(source, source.name)
                 out.putArchiveEntry(entry)
                 FileInputStream(source).use { fis ->
@@ -554,20 +535,12 @@ class SevenZEngine(
                         coroutineContext.ensureActive()
                         out.write(buffer, 0, len)
                         bytesProcessed += len
+                        tracker.emit(bytesProcessed, activeIndex, source.name, force = false)
                     }
                 }
                 out.closeArchiveEntry()
                 filesProcessed++
-
-                onProgress?.invoke(
-                    OperationProgress(
-                        bytesProcessed = bytesProcessed,
-                        totalBytes = totalBytes,
-                        filesProcessed = filesProcessed,
-                        totalFiles = totalFiles,
-                        currentFileName = source.name
-                    )
-                )
+                tracker.emit(bytesProcessed, filesProcessed, source.name, force = true)
             }
         }
     }

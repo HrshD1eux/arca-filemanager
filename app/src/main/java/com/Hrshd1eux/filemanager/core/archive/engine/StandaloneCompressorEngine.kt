@@ -179,6 +179,13 @@ class StandaloneCompressorEngine(
 
             targetFile.parentFile?.mkdirs()
             var bytesWritten = 0L
+            val expectedBytes = if (type == StandaloneCompressionType.GZIP) {
+                probeUncompressedSize(compressedFile, type)
+            } else {
+                0L
+            }
+            val tracker = ArchiveProgressTracker(expectedBytes, if (expectedBytes > 0L) 1 else 0, onProgress)
+            tracker.emit(0L, if (expectedBytes > 0L) 1 else 0, targetFileName, force = true)
 
             try {
                 openCompressorInputStream(compressedFile, type).use { input ->
@@ -191,23 +198,26 @@ class StandaloneCompressorEngine(
                                 ArchiveSafetyGuard.validateExpansionStream(
                                     entryName = targetFileName,
                                     uncompressedBytesRead = bytesWritten,
-                                    compressedEntrySize = compressedFile.length().coerceAtLeast(1L),
+                                    compressedEntrySize = compressedFile.length().coerceAtLeast(0L),
                                     cumulativeUncompressedBytes = bytesWritten
                                 )
-                                onProgress?.invoke(
-                                    OperationProgress(
-                                        bytesProcessed = bytesWritten,
-                                        totalBytes = probeUncompressedSize(compressedFile, type),
-                                        filesProcessed = 1,
-                                        totalFiles = 1,
-                                        currentFileName = targetFileName
-                                    )
+                                tracker.emit(
+                                    bytesProcessed = bytesWritten,
+                                    filesProcessed = if (expectedBytes > 0L) 1 else 0,
+                                    currentFileName = targetFileName,
+                                    force = false
                                 )
                             }
                         )
                     }
                 }
                 targetFile.setLastModified(compressedFile.lastModified())
+                tracker.emit(
+                    bytesProcessed = bytesWritten,
+                    filesProcessed = 1,
+                    currentFileName = targetFileName,
+                    force = true
+                )
                 1
             } catch (t: Throwable) {
                 if (targetFile.exists()) {
@@ -315,7 +325,12 @@ class StandaloneCompressorEngine(
 
         var verified = false
         var bytesDecompressed = 0L
-        val totalExpected = probeUncompressedSize(compressedFile, type)
+        val totalExpected = if (type == StandaloneCompressionType.GZIP) {
+            probeUncompressedSize(compressedFile, type)
+        } else {
+            0L
+        }
+        val tracker = ArchiveProgressTracker(totalExpected, 1, onProgress)
         try {
             openCompressorInputStream(compressedFile, type).use { cis ->
                 StreamCopier.copyStream(
@@ -323,19 +338,22 @@ class StandaloneCompressorEngine(
                     destination = nullSink,
                     onBytesCopied = { chunk ->
                         bytesDecompressed += chunk
-                        onProgress?.invoke(
-                            OperationProgress(
-                                bytesProcessed = bytesDecompressed,
-                                totalBytes = if (totalExpected > 0L) totalExpected else compressedFile.length(),
-                                filesProcessed = 0,
-                                totalFiles = 1,
-                                currentFileName = targetName
-                            )
+                        tracker.emit(
+                            bytesProcessed = bytesDecompressed,
+                            filesProcessed = 0,
+                            currentFileName = targetName,
+                            force = false
                         )
                     }
                 )
             }
             verified = true
+            tracker.emit(
+                bytesProcessed = bytesDecompressed,
+                filesProcessed = 1,
+                currentFileName = targetName,
+                force = true
+            )
         } catch (_: Exception) {
             verified = false
         }

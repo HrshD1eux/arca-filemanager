@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.exception.ZipException
 import net.lingala.zip4j.model.FileHeader
+import net.lingala.zip4j.model.enums.CompressionMethod
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -110,6 +111,89 @@ class ZipEngine(
         entries.sortedWith(compareBy<ArchiveEntry> { !it.isDirectory }.thenBy { it.name.lowercase() })
     }
 
+    private fun isDirHeader(header: FileHeader): Boolean {
+        return header.isDirectory || header.fileName.endsWith("/") || header.fileName.endsWith("\\")
+    }
+
+    private suspend fun extractZipHeaderToFile(
+        zf: ZipFile,
+        header: FileHeader,
+        validatedTarget: File,
+        conflictResolution: ConflictResolution,
+        buffer: ByteArray,
+        cumulativeBytesStart: Long,
+        activeFileIndex: Int,
+        displayName: String,
+        tracker: ArchiveProgressTracker,
+        verifyIntegrity: Boolean
+    ): Pair<Long, Boolean> {
+        val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
+            ?: return cumulativeBytesStart to false
+        targetFile.parentFile?.mkdirs()
+
+        var entryBytesRead = 0L
+        var cumulativeBytes = cumulativeBytesStart
+        val safeCompressedSize = if (
+            header.compressionMethod == CompressionMethod.STORE ||
+            header.compressedSize <= 0L
+        ) {
+            0L
+        } else {
+            header.compressedSize
+        }
+
+        tracker.emit(
+            bytesProcessed = cumulativeBytes,
+            filesProcessed = activeFileIndex,
+            currentFileName = displayName,
+            force = true
+        )
+
+        try {
+            zf.getInputStream(header).use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    var len: Int
+                    while (input.read(buffer).also { len = it } != -1) {
+                        coroutineContext.ensureActive()
+                        entryBytesRead += len
+                        cumulativeBytes += len
+
+                        ArchiveSafetyGuard.validateExpansionStream(
+                            entryName = header.fileName,
+                            uncompressedBytesRead = entryBytesRead,
+                            compressedEntrySize = safeCompressedSize,
+                            cumulativeUncompressedBytes = cumulativeBytes
+                        )
+
+                        output.write(buffer, 0, len)
+                        tracker.emit(
+                            bytesProcessed = cumulativeBytes,
+                            filesProcessed = activeFileIndex,
+                            currentFileName = displayName,
+                            force = false
+                        )
+                    }
+                }
+            }
+            if (header.lastModifiedTimeEpoch > 0) {
+                targetFile.setLastModified(header.lastModifiedTimeEpoch)
+            }
+            if (verifyIntegrity && header.crc > 0) {
+                FileVerifier.verifyCrc(targetFile, header.crc and 0xFFFFFFFFL, ioDispatcher)
+            }
+            return cumulativeBytes to true
+        } catch (e: Throwable) {
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            val msg = e.message?.lowercase() ?: ""
+            if (msg.contains("password") || msg.contains("wrong password") || msg.contains("encrypted")) {
+                throw ArchivePasswordRequiredException("Password required or incorrect password for ZIP archive.", e)
+            }
+            throw e
+        }
+    }
+
     /**
      * Extracts all files from the ZIP into destination directory with password decryption and ArchiveSafetyGuard protections.
      */
@@ -136,7 +220,12 @@ class ZipEngine(
 
             val headers = zf.fileHeaders
             ArchiveSafetyGuard.validateArchiveHeader(headers.size)
-            val totalEntries = headers.size
+
+            val fileHeaders = headers.filter { !isDirHeader(it) }
+            val totalFilesExpected = if (fileHeaders.isNotEmpty()) fileHeaders.size else headers.size
+            val totalBytesExpected = fileHeaders.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
+            val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
+
             var extractedFilesCount = 0
             var cumulativeBytes = 0L
             val buffer = ByteArray(BUFFER_SIZE)
@@ -146,65 +235,42 @@ class ZipEngine(
 
                 val cleanName = header.fileName.replace('\\', '/')
                 val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(cleanName, destinationDir)
+                val displayName = cleanName.trimEnd('/').substringAfterLast('/')
 
-                if (header.isDirectory || cleanName.endsWith("/")) {
+                if (isDirHeader(header)) {
                     validatedTarget.mkdirs()
                 } else {
-                    val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
-                    if (targetFile != null) {
-                        targetFile.parentFile?.mkdirs()
-                        var entryBytesRead = 0L
-
-                        try {
-                            zf.getInputStream(header).use { input ->
-                                FileOutputStream(targetFile).use { output ->
-                                    var len: Int
-                                    while (input.read(buffer).also { len = it } != -1) {
-                                        coroutineContext.ensureActive()
-                                        entryBytesRead += len
-                                        cumulativeBytes += len
-
-                                        ArchiveSafetyGuard.validateExpansionStream(
-                                            entryName = header.fileName,
-                                            uncompressedBytesRead = entryBytesRead,
-                                            compressedEntrySize = header.compressedSize.coerceAtLeast(1L),
-                                            cumulativeUncompressedBytes = cumulativeBytes
-                                        )
-
-                                        output.write(buffer, 0, len)
-                                    }
-                                }
-                            }
-                            if (header.lastModifiedTimeEpoch > 0) {
-                                targetFile.setLastModified(header.lastModifiedTimeEpoch)
-                            }
-                            if (verifyIntegrity && header.crc > 0) {
-                                FileVerifier.verifyCrc(targetFile, header.crc and 0xFFFFFFFFL, ioDispatcher)
-                            }
-                            extractedFilesCount++
-                        } catch (e: Throwable) {
-                            if (targetFile.exists()) {
-                                targetFile.delete()
-                            }
-                            val msg = e.message?.lowercase() ?: ""
-                            if (msg.contains("password") || msg.contains("wrong password") || msg.contains("encrypted")) {
-                                throw ArchivePasswordRequiredException("Password required or incorrect password for ZIP archive.", e)
-                            }
-                            throw e
-                        }
-                    }
-                }
-
-                onProgress?.invoke(
-                    OperationProgress(
-                        bytesProcessed = cumulativeBytes,
-                        totalBytes = cumulativeBytes,
-                        filesProcessed = extractedFilesCount,
-                        totalFiles = totalEntries,
-                        currentFileName = header.fileName.substringAfterLast('/').substringAfterLast('\\')
+                    val activeIndex = (extractedFilesCount + 1).coerceAtMost(totalFilesExpected)
+                    val (updatedCumulative, written) = extractZipHeaderToFile(
+                        zf = zf,
+                        header = header,
+                        validatedTarget = validatedTarget,
+                        conflictResolution = conflictResolution,
+                        buffer = buffer,
+                        cumulativeBytesStart = cumulativeBytes,
+                        activeFileIndex = activeIndex,
+                        displayName = displayName,
+                        tracker = tracker,
+                        verifyIntegrity = verifyIntegrity
                     )
-                )
+                    cumulativeBytes = updatedCumulative
+                    if (written) {
+                        extractedFilesCount++
+                    }
+                    tracker.emit(
+                        bytesProcessed = cumulativeBytes,
+                        filesProcessed = extractedFilesCount,
+                        currentFileName = displayName,
+                        force = true
+                    )
+                }
             }
+            tracker.emit(
+                bytesProcessed = cumulativeBytes,
+                filesProcessed = extractedFilesCount,
+                currentFileName = fileHeaders.lastOrNull()?.fileName?.trimEnd('/')?.substringAfterLast('/') ?: "",
+                force = true
+            )
             extractedFilesCount
         }.recoverCatching { e ->
             if (e is ArchivePasswordRequiredException) throw e
@@ -217,7 +283,7 @@ class ZipEngine(
     }
 
     /**
-     * Extracts specific entries from the ZIP with password support and safety protections.
+     * Extracts specific entries (files or whole selected folders) from the ZIP with password support and safety protections.
      */
     suspend fun extractEntries(
         zipFile: File,
@@ -241,81 +307,59 @@ class ZipEngine(
                 throw ArchivePasswordRequiredException("ZIP archive is password protected. Password required.")
             }
 
+            val allHeaders = zf.fileHeaders
+            ArchiveSafetyGuard.validateArchiveHeader(allHeaders.size)
+
+            val matchedEntries = allHeaders.mapNotNull { header ->
+                val relTarget = ArchiveSelectionMatcher.resolveRelativeTarget(
+                    entryPath = header.fileName,
+                    isDirectory = isDirHeader(header),
+                    selectedPaths = entryPaths
+                )
+                relTarget?.let { header to it }
+            }
+
+            val matchedFiles = matchedEntries.filter { !isDirHeader(it.first) }
+            val totalFilesExpected = if (matchedFiles.isNotEmpty()) matchedFiles.size else matchedEntries.size
+            val totalBytesExpected = matchedFiles.sumOf { it.first.uncompressedSize.coerceAtLeast(0L) }
+            val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
+
             var extractedFilesCount = 0
             var cumulativeBytes = 0L
             val buffer = ByteArray(BUFFER_SIZE)
-            val allHeaders = zf.fileHeaders
 
-            for (entryPath in entryPaths) {
+            for ((header, relativeTarget) in matchedEntries) {
                 coroutineContext.ensureActive()
-                val cleanPath = entryPath.replace('\\', '/')
-                val header = allHeaders.firstOrNull { h ->
-                    val hClean = h.fileName.replace('\\', '/').removeSuffix("/")
-                    hClean == cleanPath.removeSuffix("/") || h.fileName == entryPath
-                } ?: continue
+                val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(relativeTarget, destinationDir)
+                val displayName = relativeTarget.substringAfterLast('/')
 
-                val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(
-                    header.fileName.substringAfterLast('/').substringAfterLast('\\'),
-                    destinationDir
-                )
-
-                if (header.isDirectory || header.fileName.endsWith("/")) {
+                if (isDirHeader(header)) {
                     validatedTarget.mkdirs()
                 } else {
-                    val targetFile = resolveConflictFile(validatedTarget, conflictResolution)
-                    if (targetFile != null) {
-                        targetFile.parentFile?.mkdirs()
-                        var entryBytesRead = 0L
-
-                        try {
-                            zf.getInputStream(header).use { input ->
-                                FileOutputStream(targetFile).use { output ->
-                                    var len: Int
-                                    while (input.read(buffer).also { len = it } != -1) {
-                                        coroutineContext.ensureActive()
-                                        entryBytesRead += len
-                                        cumulativeBytes += len
-
-                                        ArchiveSafetyGuard.validateExpansionStream(
-                                            entryName = header.fileName,
-                                            uncompressedBytesRead = entryBytesRead,
-                                            compressedEntrySize = header.compressedSize.coerceAtLeast(1L),
-                                            cumulativeUncompressedBytes = cumulativeBytes
-                                        )
-
-                                        output.write(buffer, 0, len)
-                                    }
-                                }
-                            }
-                            if (header.lastModifiedTimeEpoch > 0) {
-                                targetFile.setLastModified(header.lastModifiedTimeEpoch)
-                            }
-                            if (verifyIntegrity && header.crc > 0) {
-                                FileVerifier.verifyCrc(targetFile, header.crc and 0xFFFFFFFFL, ioDispatcher)
-                            }
-                            extractedFilesCount++
-                        } catch (e: Throwable) {
-                            if (targetFile.exists()) {
-                                targetFile.delete()
-                            }
-                            val msg = e.message?.lowercase() ?: ""
-                            if (msg.contains("password") || msg.contains("wrong password") || msg.contains("encrypted")) {
-                                throw ArchivePasswordRequiredException("Password required or incorrect password for ZIP archive.", e)
-                            }
-                            throw e
-                        }
-                    }
-                }
-
-                onProgress?.invoke(
-                    OperationProgress(
-                        bytesProcessed = cumulativeBytes,
-                        totalBytes = cumulativeBytes,
-                        filesProcessed = extractedFilesCount,
-                        totalFiles = entryPaths.size,
-                        currentFileName = header.fileName.substringAfterLast('/').substringAfterLast('\\')
+                    val activeIndex = (extractedFilesCount + 1).coerceAtMost(totalFilesExpected)
+                    val (updatedCumulative, written) = extractZipHeaderToFile(
+                        zf = zf,
+                        header = header,
+                        validatedTarget = validatedTarget,
+                        conflictResolution = conflictResolution,
+                        buffer = buffer,
+                        cumulativeBytesStart = cumulativeBytes,
+                        activeFileIndex = activeIndex,
+                        displayName = displayName,
+                        tracker = tracker,
+                        verifyIntegrity = verifyIntegrity
                     )
-                )
+                    cumulativeBytes = updatedCumulative
+                    if (written) {
+                        extractedFilesCount++
+                    }
+                    tracker.emit(
+                        bytesProcessed = cumulativeBytes,
+                        filesProcessed = extractedFilesCount,
+                        currentFileName = displayName,
+                        force = true
+                    )
+                }
             }
             extractedFilesCount
         }.recoverCatching { e ->
@@ -359,6 +403,7 @@ class ZipEngine(
             var bytesProcessed = 0L
             var filesProcessed = 0
             val buffer = ByteArray(BUFFER_SIZE)
+            val tracker = ArchiveProgressTracker(totalBytes, totalFiles.coerceAtLeast(1), onProgress)
 
             try {
                 ZipOutputStream(FileOutputStream(destinationZip).buffered()).use { zos ->
@@ -379,6 +424,8 @@ class ZipEngine(
                                     zos.putNextEntry(ZipEntry(entryName).apply { time = file.lastModified() })
                                     zos.closeEntry()
                                 } else {
+                                    val activeIndex = (filesProcessed + 1).coerceAtMost(totalFiles.coerceAtLeast(1))
+                                    tracker.emit(bytesProcessed, activeIndex, file.name, force = true)
                                     zos.putNextEntry(ZipEntry(relativePath).apply { time = file.lastModified() })
                                     FileInputStream(file).use { fis ->
                                         var len: Int
@@ -386,23 +433,17 @@ class ZipEngine(
                                             coroutineContext.ensureActive()
                                             zos.write(buffer, 0, len)
                                             bytesProcessed += len
+                                            tracker.emit(bytesProcessed, activeIndex, file.name, force = false)
                                         }
                                     }
                                     zos.closeEntry()
                                     filesProcessed++
+                                    tracker.emit(bytesProcessed, filesProcessed, file.name, force = true)
                                 }
-
-                                onProgress?.invoke(
-                                    OperationProgress(
-                                        bytesProcessed = bytesProcessed,
-                                        totalBytes = totalBytes,
-                                        filesProcessed = filesProcessed,
-                                        totalFiles = totalFiles,
-                                        currentFileName = file.name
-                                    )
-                                )
                             }
                         } else if (source.isFile) {
+                            val activeIndex = (filesProcessed + 1).coerceAtMost(totalFiles.coerceAtLeast(1))
+                            tracker.emit(bytesProcessed, activeIndex, source.name, force = true)
                             zos.putNextEntry(ZipEntry(source.name).apply { time = source.lastModified() })
                             FileInputStream(source).use { fis ->
                                 var len: Int
@@ -410,20 +451,12 @@ class ZipEngine(
                                     coroutineContext.ensureActive()
                                     zos.write(buffer, 0, len)
                                     bytesProcessed += len
+                                    tracker.emit(bytesProcessed, activeIndex, source.name, force = false)
                                 }
                             }
                             zos.closeEntry()
                             filesProcessed++
-
-                            onProgress?.invoke(
-                                OperationProgress(
-                                    bytesProcessed = bytesProcessed,
-                                    totalBytes = totalBytes,
-                                    filesProcessed = filesProcessed,
-                                    totalFiles = totalFiles,
-                                    currentFileName = source.name
-                                )
-                            )
+                            tracker.emit(bytesProcessed, filesProcessed, source.name, force = true)
                         }
                     }
                 }
@@ -464,28 +497,46 @@ class ZipEngine(
             val headers = zf.fileHeaders
             ArchiveSafetyGuard.validateArchiveHeader(headers.size)
             val totalEntries = headers.size
+            val totalBytesExpected = headers.filter { !isDirHeader(it) }.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
+            val tracker = ArchiveProgressTracker(totalBytesExpected, totalEntries, onProgress)
 
             for (header in headers) {
                 coroutineContext.ensureActive()
                 val crcCalculator = CRC32()
                 var entryBytesRead = 0L
+                val safeCompressedSize = if (
+                    header.compressionMethod == CompressionMethod.STORE ||
+                    header.compressedSize <= 0L
+                ) {
+                    0L
+                } else {
+                    header.compressedSize
+                }
+                val displayName = header.fileName.trimEnd('/').substringAfterLast('/').substringAfterLast('\\')
 
                 try {
-                    if (!header.isDirectory && !header.fileName.endsWith("/")) {
+                    if (!isDirHeader(header)) {
                         zf.getInputStream(header).use { input ->
                             var len: Int
                             while (input.read(buffer).also { len = it } != -1) {
+                                coroutineContext.ensureActive()
                                 entryBytesRead += len
                                 cumulativeBytes += len
 
                                 ArchiveSafetyGuard.validateExpansionStream(
                                     entryName = header.fileName,
                                     uncompressedBytesRead = entryBytesRead,
-                                    compressedEntrySize = header.compressedSize.coerceAtLeast(1L),
+                                    compressedEntrySize = safeCompressedSize,
                                     cumulativeUncompressedBytes = cumulativeBytes
                                 )
 
                                 crcCalculator.update(buffer, 0, len)
+                                tracker.emit(
+                                    bytesProcessed = cumulativeBytes,
+                                    filesProcessed = (verifiedCount + corruptedEntries.size + 1).coerceAtMost(totalEntries),
+                                    currentFileName = displayName,
+                                    force = false
+                                )
                             }
                         }
                         val expectedCrc = header.crc and 0xFFFFFFFFL
@@ -502,12 +553,11 @@ class ZipEngine(
                     corruptedEntries.add(header.fileName)
                 }
 
-                onProgress?.invoke(
-                    OperationProgress(
-                        filesProcessed = verifiedCount + corruptedEntries.size,
-                        totalFiles = totalEntries,
-                        currentFileName = header.fileName.substringAfterLast('/').substringAfterLast('\\')
-                    )
+                tracker.emit(
+                    bytesProcessed = cumulativeBytes,
+                    filesProcessed = verifiedCount + corruptedEntries.size,
+                    currentFileName = displayName,
+                    force = true
                 )
             }
 
@@ -687,6 +737,6 @@ class ZipEngine(
     }
 
     companion object {
-        private const val BUFFER_SIZE = 64 * 1024 // 64 KB streaming buffer
+        private const val BUFFER_SIZE = 256 * 1024 // 256 KB streaming buffer for high-speed flash I/O
     }
 }

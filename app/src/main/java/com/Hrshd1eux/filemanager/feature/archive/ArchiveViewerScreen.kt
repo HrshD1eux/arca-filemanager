@@ -320,11 +320,15 @@ fun ArchiveViewerScreen(
                                 Button(
                                     onClick = {
                                         val parentDir = File(archivePath).parentFile ?: File("/storage/emulated/0")
-                                        val targetDir = File(parentDir, folderName)
+                                        val extractDir = viewModel.resolveDefaultExtractDestination(parentDir, folderName)
+                                        val openTargetDir = File(parentDir, folderName)
                                         viewModel.extractAll(
-                                            destinationDir = targetDir,
+                                            destinationDir = extractDir,
                                             conflictResolution = ConflictResolution.RENAME_AUTO,
-                                            verifyIntegrity = false
+                                            verifyIntegrity = false,
+                                            onComplete = {
+                                                onNavigateToDirectory(openTargetDir.absolutePath)
+                                            }
                                         )
                                     },
                                     modifier = Modifier.weight(1f),
@@ -629,13 +633,15 @@ fun ArchiveViewerScreen(
             onExtractToSubfolder = { resolution, verifyIntegrity ->
                 showExtractOptionsSheet = false
                 val parentDir = File(archivePath).parentFile ?: File("/storage/emulated/0")
-                val targetDir = File(parentDir, File(archivePath).nameWithoutExtension)
+                val folderName = File(archivePath).nameWithoutExtension
+                val extractDir = viewModel.resolveDefaultExtractDestination(parentDir, folderName)
+                val openTargetDir = File(parentDir, folderName)
                 viewModel.extractAll(
-                    destinationDir = targetDir,
+                    destinationDir = extractDir,
                     conflictResolution = resolution,
                     verifyIntegrity = verifyIntegrity,
                     onComplete = {
-                        onNavigateToDirectory(targetDir.absolutePath)
+                        onNavigateToDirectory(openTargetDir.absolutePath)
                     }
                 )
             },
@@ -692,13 +698,16 @@ fun ArchiveViewerScreen(
                         }
                     )
                 } else {
-                    val extractTargetDir = File(destNode.path, File(archivePath).nameWithoutExtension)
+                    val parentDest = File(destNode.path)
+                    val folderName = File(archivePath).nameWithoutExtension
+                    val extractTargetDir = viewModel.resolveDefaultExtractDestination(parentDest, folderName)
+                    val openTargetDir = File(parentDest, folderName)
                     viewModel.extractAll(
                         destinationDir = extractTargetDir,
                         conflictResolution = activeConflictResolution,
                         verifyIntegrity = activeExtractVerify,
                         onComplete = {
-                            onNavigateToDirectory(extractTargetDir.absolutePath)
+                            onNavigateToDirectory(openTargetDir.absolutePath)
                         }
                     )
                 }

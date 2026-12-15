@@ -8,6 +8,7 @@ import com.Hrshd1eux.filemanager.core.archive.engine.TarEngine
 import com.Hrshd1eux.filemanager.core.archive.engine.ZipEngine
 import com.Hrshd1eux.filemanager.core.archive.security.ArchiveSafetyException
 import com.Hrshd1eux.filemanager.core.archive.security.ArchiveSafetyGuard
+import com.Hrshd1eux.filemanager.core.operations.model.OperationProgress
 import com.Hrshd1eux.filemanager.core.archive.split.MissingSplitVolumeException
 import com.Hrshd1eux.filemanager.core.archive.split.SplitArchiveResolver
 import com.Hrshd1eux.filemanager.core.archive.split.SplitResolution
@@ -373,5 +374,53 @@ class ArchiveFormatExpansionTest {
         } catch (_: ArchiveSafetyException) {
             // Success
         }
+    }
+
+    @Test
+    fun archiveViewerViewModel_resolveDefaultExtractDestination_avoidsDoubleNesting() = runTest(testDispatcher) {
+        val parentDir = tempFolder.newFolder("Downloads")
+        val nestedRoot = File(tempFolder.root, "Matka King").apply { mkdirs() }
+        File(nestedRoot, "EP01.mkv").writeBytes(ByteArray(1024))
+        File(nestedRoot, "EP02.mkv").writeBytes(ByteArray(2048))
+
+        val wrappedZip = File(parentDir, "Matka King.zip")
+        zipEngine.createZip(listOf(nestedRoot), wrappedZip)
+
+        viewModel.loadArchive(wrappedZip.absolutePath)
+        advanceUntilIdle()
+
+        val resolvedWrapped = viewModel.resolveDefaultExtractDestination(parentDir, "Matka King")
+        assertEquals(parentDir.absolutePath, resolvedWrapped.absolutePath)
+
+        // Flat multi-file zip without matching wrapper folder keeps dedicated subfolder
+        val f1 = tempFolder.newFile("loose1.txt").apply { writeText("one") }
+        val f2 = tempFolder.newFile("loose2.txt").apply { writeText("two") }
+        val flatZip = File(parentDir, "LooseBundle.zip")
+        zipEngine.createZip(listOf(f1, f2), flatZip)
+
+        viewModel.loadArchive(flatZip.absolutePath)
+        advanceUntilIdle()
+
+        val resolvedFlat = viewModel.resolveDefaultExtractDestination(parentDir, "LooseBundle")
+        assertEquals(File(parentDir, "LooseBundle").absolutePath, resolvedFlat.absolutePath)
+    }
+
+    @Test
+    fun sevenZEngine_multiFileExtract_reportsHonestIncrementalProgress() = runTest(testDispatcher) {
+        val f1 = tempFolder.newFile("part1.bin").apply { writeBytes(ByteArray(32 * 1024) { 1 }) }
+        val f2 = tempFolder.newFile("part2.bin").apply { writeBytes(ByteArray(64 * 1024) { 2 }) }
+        val archive7z = File(tempFolder.root, "multi.7z")
+        assertTrue(sevenZEngine.create7z(listOf(f1, f2), archive7z).isSuccess)
+
+        val events = mutableListOf<OperationProgress>()
+        val destDir = tempFolder.newFolder("out_7z")
+        val res = sevenZEngine.extractAll(archive7z, destDir, onProgress = { events.add(it) })
+        assertTrue(res.isSuccess)
+        assertEquals(2, res.getOrNull())
+
+        val expectedTotal = (32 + 64) * 1024L
+        assertTrue(events.all { it.totalBytes == expectedTotal && it.totalFiles == 2 })
+        assertTrue(events.any { it.bytesProcessed > 0L && it.bytesProcessed < expectedTotal && it.progressRatio < 1.0f })
+        assertEquals(expectedTotal, events.last().bytesProcessed)
     }
 }

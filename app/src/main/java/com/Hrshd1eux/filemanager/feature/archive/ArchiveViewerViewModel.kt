@@ -2,6 +2,7 @@ package com.Hrshd1eux.filemanager.feature.archive
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.Hrshd1eux.filemanager.core.archive.engine.ArchiveSelectionMatcher
 import com.Hrshd1eux.filemanager.core.archive.engine.ExtendedArchiveEngine
 import com.Hrshd1eux.filemanager.core.archive.engine.IsoEngine
 import com.Hrshd1eux.filemanager.core.archive.engine.RarEngine
@@ -17,11 +18,15 @@ import com.Hrshd1eux.filemanager.core.archive.split.SplitArchiveResolver
 import com.Hrshd1eux.filemanager.core.archive.split.SplitResolution
 import com.Hrshd1eux.filemanager.core.operations.model.ConflictResolution
 import com.Hrshd1eux.filemanager.core.operations.model.OperationProgress
+import com.Hrshd1eux.filemanager.core.operations.queue.OperationManager
+import com.Hrshd1eux.filemanager.core.operations.queue.OperationType
 import com.Hrshd1eux.filemanager.core.recents.repository.RecentsRepository
 import com.Hrshd1eux.filemanager.core.storage.model.MimeTypeResolver
 import com.Hrshd1eux.filemanager.core.storage.model.StorageNode
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import com.Hrshd1eux.filemanager.core.storage.util.FileTypeResolver
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import com.Hrshd1eux.filemanager.core.archive.security.ArchivePasswordRequiredException
@@ -253,11 +258,89 @@ class ArchiveViewerViewModel @JvmOverloads constructor(
     }
 
     private var activeJob: kotlinx.coroutines.Job? = null
+    private var activeOperationId: String? = null
+
+    /**
+     * Avoids double-nesting (e.g. `Matka King/Matka King/EP01.mkv`) when the archive already
+     * wraps all of its contents inside a single top-level folder matching [targetFolderName].
+     */
+    fun resolveDefaultExtractDestination(parentDir: File, targetFolderName: String): File {
+        if (targetFolderName.isBlank() || allEntries.isEmpty()) {
+            return File(parentDir, targetFolderName)
+        }
+        val topLevelNames = allEntries
+            .mapNotNull { entry ->
+                ArchiveSelectionMatcher.normalizePath(entry.path)
+                    .substringBefore('/')
+                    .takeIf { it.isNotEmpty() }
+            }
+            .distinct()
+        val hasMatchingRootFolder = allEntries.any {
+            it.isDirectory && ArchiveSelectionMatcher.normalizePath(it.path) == targetFolderName
+        }
+        return if (topLevelNames.size == 1 && topLevelNames[0] == targetFolderName && hasMatchingRootFolder) {
+            parentDir
+        } else {
+            File(parentDir, targetFolderName)
+        }
+    }
 
     fun cancelActiveOperation() {
         activeJob?.cancel()
         activeJob = null
+        activeOperationId?.let { opId ->
+            OperationManager.getInstance(ioDispatcher).cancel(opId)
+        }
+        activeOperationId = null
         _activeProgress.value = null
+    }
+
+    private suspend fun executeManagedExtraction(
+        title: String,
+        initialProgress: OperationProgress,
+        block: suspend (onProgress: (OperationProgress) -> Unit) -> Result<Int>
+    ): Result<Int> {
+        val operationManager = OperationManager.getInstance(ioDispatcher)
+        val resultDeferred = CompletableDeferred<Result<Int>>()
+        _activeProgress.value = initialProgress
+
+        val opId = operationManager.enqueue(
+            title = title,
+            type = OperationType.EXTRACT
+        ) { onManagerProgress ->
+            var capturedResult: Result<Int>? = null
+            try {
+                val reportProgress: (OperationProgress) -> Unit = { p ->
+                    onManagerProgress(p)
+                    _activeProgress.value = p
+                }
+                val opResult = block(reportProgress)
+                capturedResult = opResult
+                resultDeferred.complete(opResult)
+                opResult.getOrThrow()
+            } catch (t: Throwable) {
+                if (!resultDeferred.isCompleted) {
+                    resultDeferred.complete(capturedResult ?: Result.failure(t))
+                }
+                throw t
+            } finally {
+                if (!resultDeferred.isCompleted) {
+                    resultDeferred.complete(
+                        capturedResult ?: Result.failure(CancellationException("Extraction interrupted"))
+                    )
+                }
+            }
+        }
+        activeOperationId = opId
+
+        return try {
+            resultDeferred.await()
+        } catch (ce: CancellationException) {
+            operationManager.cancel(opId)
+            Result.failure(ce)
+        } finally {
+            activeOperationId = null
+        }
     }
 
     fun extractAll(
@@ -269,60 +352,76 @@ class ArchiveViewerViewModel @JvmOverloads constructor(
     ) {
         val file = archiveFile ?: return
         val effectivePassword = password ?: currentPassword
+        val knownTotalBytes = allEntries.filter { !it.isDirectory }.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
+        val knownTotalFiles = allEntries.count { !it.isDirectory }.coerceAtLeast(allEntries.size)
+
         activeJob = viewModelScope.launch {
-            _activeProgress.value = OperationProgress(totalFiles = allEntries.size)
-            val result = when {
-                isExtendedArchive(file) -> extendedArchiveEngine.extractAll(
-                    archiveFile = file,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
+            val result = executeManagedExtraction(
+                title = "Extracting ${file.name}",
+                initialProgress = OperationProgress(
+                    bytesProcessed = 0L,
+                    totalBytes = knownTotalBytes,
+                    filesProcessed = if (knownTotalFiles > 0) 1 else 0,
+                    totalFiles = knownTotalFiles
                 )
-                isIso(file) -> isoEngine.extractAll(
-                    isoFile = file,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
-                isRar(file) -> rarEngine.extractAll(
-                    rarFile = file,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    password = effectivePassword,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
-                is7z(file) -> sevenZEngine.extractAll(
-                    sevenZFile = file,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    password = effectivePassword,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
-                isTar(file) -> tarEngine.extractAll(
-                    tarFile = file,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
-                isStandaloneCompressed(file) -> standaloneCompressorEngine.extractAll(
-                    compressedFile = file,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    onProgress = { _activeProgress.value = it }
-                )
-                else -> zipEngine.extractAll(
-                    zipFile = file,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    password = effectivePassword,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
+            ) { reportProgress ->
+                when {
+                    isExtendedArchive(file) -> extendedArchiveEngine.extractAll(
+                        archiveFile = file,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        verifyIntegrity = verifyIntegrity,
+                        knownTotalBytes = knownTotalBytes,
+                        knownTotalFiles = knownTotalFiles,
+                        onProgress = reportProgress
+                    )
+                    isIso(file) -> isoEngine.extractAll(
+                        isoFile = file,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        verifyIntegrity = verifyIntegrity,
+                        onProgress = reportProgress
+                    )
+                    isRar(file) -> rarEngine.extractAll(
+                        rarFile = file,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        password = effectivePassword,
+                        verifyIntegrity = verifyIntegrity,
+                        onProgress = reportProgress
+                    )
+                    is7z(file) -> sevenZEngine.extractAll(
+                        sevenZFile = file,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        password = effectivePassword,
+                        verifyIntegrity = verifyIntegrity,
+                        onProgress = reportProgress
+                    )
+                    isTar(file) -> tarEngine.extractAll(
+                        tarFile = file,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        verifyIntegrity = verifyIntegrity,
+                        knownTotalBytes = knownTotalBytes,
+                        knownTotalFiles = knownTotalFiles,
+                        onProgress = reportProgress
+                    )
+                    isStandaloneCompressed(file) -> standaloneCompressorEngine.extractAll(
+                        compressedFile = file,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        onProgress = reportProgress
+                    )
+                    else -> zipEngine.extractAll(
+                        zipFile = file,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        password = effectivePassword,
+                        verifyIntegrity = verifyIntegrity,
+                        onProgress = reportProgress
+                    )
+                }
             }
             _activeProgress.value = null
             activeJob = null
@@ -368,67 +467,86 @@ class ArchiveViewerViewModel @JvmOverloads constructor(
         if (selected.isEmpty()) return
         val effectivePassword = password ?: currentPassword
 
+        val matchedFiles = allEntries.filter {
+            !it.isDirectory && ArchiveSelectionMatcher.resolveRelativeTarget(it.path, false, selected) != null
+        }
+        val selectedTotalBytes = matchedFiles.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
+        val selectedTotalFiles = matchedFiles.size.coerceAtLeast(selected.size)
+
         activeJob = viewModelScope.launch {
-            _activeProgress.value = OperationProgress(totalFiles = selected.size)
-            val result = when {
-                isExtendedArchive(file) -> extendedArchiveEngine.extractEntries(
-                    archiveFile = file,
-                    entryPaths = selected,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
+            val result = executeManagedExtraction(
+                title = "Extracting ${selected.size} item(s) from ${file.name}",
+                initialProgress = OperationProgress(
+                    bytesProcessed = 0L,
+                    totalBytes = selectedTotalBytes,
+                    filesProcessed = if (selectedTotalFiles > 0) 1 else 0,
+                    totalFiles = selectedTotalFiles
                 )
-                isIso(file) -> isoEngine.extractEntries(
-                    isoFile = file,
-                    entryPaths = selected,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
-                isRar(file) -> rarEngine.extractEntries(
-                    rarFile = file,
-                    entryPaths = selected,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    password = effectivePassword,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
-                is7z(file) -> sevenZEngine.extractEntries(
-                    sevenZFile = file,
-                    entryPaths = selected,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    password = effectivePassword,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
-                isTar(file) -> tarEngine.extractEntries(
-                    tarFile = file,
-                    entryPaths = selected,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
-                isStandaloneCompressed(file) -> standaloneCompressorEngine.extractEntries(
-                    compressedFile = file,
-                    entryPaths = selected,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    onProgress = { _activeProgress.value = it }
-                )
-                else -> zipEngine.extractEntries(
-                    zipFile = file,
-                    entryPaths = selected,
-                    destinationDir = destinationDir,
-                    conflictResolution = conflictResolution,
-                    password = effectivePassword,
-                    verifyIntegrity = verifyIntegrity,
-                    onProgress = { _activeProgress.value = it }
-                )
+            ) { reportProgress ->
+                when {
+                    isExtendedArchive(file) -> extendedArchiveEngine.extractEntries(
+                        archiveFile = file,
+                        entryPaths = selected,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        verifyIntegrity = verifyIntegrity,
+                        knownTotalBytes = selectedTotalBytes,
+                        knownTotalFiles = selectedTotalFiles,
+                        onProgress = reportProgress
+                    )
+                    isIso(file) -> isoEngine.extractEntries(
+                        isoFile = file,
+                        entryPaths = selected,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        verifyIntegrity = verifyIntegrity,
+                        onProgress = reportProgress
+                    )
+                    isRar(file) -> rarEngine.extractEntries(
+                        rarFile = file,
+                        entryPaths = selected,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        password = effectivePassword,
+                        verifyIntegrity = verifyIntegrity,
+                        onProgress = reportProgress
+                    )
+                    is7z(file) -> sevenZEngine.extractEntries(
+                        sevenZFile = file,
+                        entryPaths = selected,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        password = effectivePassword,
+                        verifyIntegrity = verifyIntegrity,
+                        onProgress = reportProgress
+                    )
+                    isTar(file) -> tarEngine.extractEntries(
+                        tarFile = file,
+                        entryPaths = selected,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        verifyIntegrity = verifyIntegrity,
+                        knownTotalBytes = selectedTotalBytes,
+                        knownTotalFiles = selectedTotalFiles,
+                        onProgress = reportProgress
+                    )
+                    isStandaloneCompressed(file) -> standaloneCompressorEngine.extractEntries(
+                        compressedFile = file,
+                        entryPaths = selected,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        onProgress = reportProgress
+                    )
+                    else -> zipEngine.extractEntries(
+                        zipFile = file,
+                        entryPaths = selected,
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        password = effectivePassword,
+                        verifyIntegrity = verifyIntegrity,
+                        onProgress = reportProgress
+                    )
+                }
             }
             _activeProgress.value = null
             activeJob = null
