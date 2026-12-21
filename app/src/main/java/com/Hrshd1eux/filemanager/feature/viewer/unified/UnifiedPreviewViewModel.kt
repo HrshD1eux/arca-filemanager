@@ -24,9 +24,12 @@ import com.Hrshd1eux.filemanager.feature.viewer.unified.loader.TextPreviewLoader
 import com.Hrshd1eux.filemanager.feature.viewer.unified.model.PreviewState
 import com.Hrshd1eux.filemanager.feature.viewer.unified.model.PreviewType
 import com.Hrshd1eux.filemanager.feature.viewer.unified.model.PreviewTypeResolver
+import com.Hrshd1eux.filemanager.feature.viewer.unified.model.TextSearchMatch
+import com.Hrshd1eux.filemanager.feature.viewer.unified.model.TextSearchMatcher
 import com.Hrshd1eux.filemanager.feature.viewer.video.util.VideoMetadataExtractor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -68,6 +71,24 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
 
     private val _isMonospace = MutableStateFlow(true)
     val isMonospace: StateFlow<Boolean> = _isMonospace.asStateFlow()
+
+    // Text Search state
+    private val _isTextSearchVisible = MutableStateFlow(false)
+    val isTextSearchVisible: StateFlow<Boolean> = _isTextSearchVisible.asStateFlow()
+
+    private val _textSearchQuery = MutableStateFlow("")
+    val textSearchQuery: StateFlow<String> = _textSearchQuery.asStateFlow()
+
+    private val _textSearchCaseSensitive = MutableStateFlow(false)
+    val textSearchCaseSensitive: StateFlow<Boolean> = _textSearchCaseSensitive.asStateFlow()
+
+    private val _textSearchMatches = MutableStateFlow<List<TextSearchMatch>>(emptyList())
+    val textSearchMatches: StateFlow<List<TextSearchMatch>> = _textSearchMatches.asStateFlow()
+
+    private val _activeTextMatchIndex = MutableStateFlow(-1)
+    val activeTextMatchIndex: StateFlow<Int> = _activeTextMatchIndex.asStateFlow()
+
+    private var textSearchJob: Job? = null
 
     // PDF active renderer
     private var activePdfRenderer: PdfPreviewRenderer? = null
@@ -184,6 +205,63 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
 
     fun toggleMonospace() {
         _isMonospace.value = !_isMonospace.value
+    }
+
+    fun openTextSearch() {
+        if (_previewType.value != PreviewType.TEXT) return
+        _isTextSearchVisible.value = true
+        recomputeTextSearchMatches()
+    }
+
+    fun closeTextSearch() {
+        textSearchJob?.cancel()
+        textSearchJob = null
+        _isTextSearchVisible.value = false
+        _textSearchQuery.value = ""
+        _textSearchMatches.value = emptyList()
+        _activeTextMatchIndex.value = -1
+    }
+
+    fun updateTextSearchQuery(query: String) {
+        _textSearchQuery.value = query
+        recomputeTextSearchMatches()
+    }
+
+    fun toggleTextSearchCaseSensitive() {
+        _textSearchCaseSensitive.value = !_textSearchCaseSensitive.value
+        recomputeTextSearchMatches()
+    }
+
+    fun nextTextSearchMatch() {
+        val matches = _textSearchMatches.value
+        if (matches.isEmpty()) return
+        val current = _activeTextMatchIndex.value
+        _activeTextMatchIndex.value = if (current !in matches.indices) 0 else (current + 1) % matches.size
+    }
+
+    fun previousTextSearchMatch() {
+        val matches = _textSearchMatches.value
+        if (matches.isEmpty()) return
+        val current = _activeTextMatchIndex.value
+        _activeTextMatchIndex.value = if (current <= 0 || current !in matches.indices) matches.lastIndex else current - 1
+    }
+
+    private fun recomputeTextSearchMatches() {
+        textSearchJob?.cancel()
+        val query = _textSearchQuery.value
+        val state = _previewState.value as? PreviewState.TextReady
+        if (!_isTextSearchVisible.value || query.isEmpty() || state == null) {
+            _textSearchMatches.value = emptyList()
+            _activeTextMatchIndex.value = -1
+            return
+        }
+        val caseSensitive = _textSearchCaseSensitive.value
+        val lines = state.lines
+        textSearchJob = viewModelScope.launch(ioDispatcher) {
+            val found = TextSearchMatcher.findMatches(lines, query, caseSensitive)
+            _textSearchMatches.value = found
+            _activeTextMatchIndex.value = if (found.isNotEmpty()) 0 else -1
+        }
     }
 
     fun goToPdfPage(pageIndex: Int) {
@@ -337,6 +415,9 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
 
             val type = PreviewTypeResolver.resolve(node.name, node.mimeType)
             _previewType.value = type
+            if (type != PreviewType.TEXT) {
+                closeTextSearch()
+            }
 
             when (type) {
                 PreviewType.IMAGE -> {
@@ -370,6 +451,12 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
                             totalLines = textRes.totalLinesCount,
                             totalBytes = textRes.totalSizeBytes
                         )
+                        if (_isTextSearchVisible.value && _textSearchQuery.value.isNotEmpty()) {
+                            recomputeTextSearchMatches()
+                        } else {
+                            _textSearchMatches.value = emptyList()
+                            _activeTextMatchIndex.value = -1
+                        }
                     }.onFailure { err ->
                         _previewState.value = PreviewState.Error(file, "Failed to read text: ${err.localizedMessage ?: "Unknown error"}")
                     }

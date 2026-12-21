@@ -13,15 +13,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +70,7 @@ import com.Hrshd1eux.filemanager.feature.viewer.unified.ui.ImagePreviewContent
 import com.Hrshd1eux.filemanager.feature.viewer.unified.ui.LoadingPreviewContent
 import com.Hrshd1eux.filemanager.feature.viewer.unified.ui.PdfPreviewContent
 import com.Hrshd1eux.filemanager.feature.viewer.unified.ui.TextPreviewContent
+import com.Hrshd1eux.filemanager.feature.viewer.unified.ui.TextSearchBar
 import com.Hrshd1eux.filemanager.feature.viewer.unified.ui.UnifiedBottomBar
 import com.Hrshd1eux.filemanager.feature.viewer.unified.ui.UnifiedTopBar
 import com.Hrshd1eux.filemanager.feature.viewer.unified.ui.UnsupportedPreviewContent
@@ -96,13 +103,24 @@ fun UnifiedPreviewScreen(
     val wordWrap by viewModel.wordWrap.collectAsStateWithLifecycle()
     val isMonospace by viewModel.isMonospace.collectAsStateWithLifecycle()
 
+    val isTextSearchVisible by viewModel.isTextSearchVisible.collectAsStateWithLifecycle()
+    val textSearchQuery by viewModel.textSearchQuery.collectAsStateWithLifecycle()
+    val textSearchCaseSensitive by viewModel.textSearchCaseSensitive.collectAsStateWithLifecycle()
+    val textSearchMatches by viewModel.textSearchMatches.collectAsStateWithLifecycle()
+    val activeTextMatchIndex by viewModel.activeTextMatchIndex.collectAsStateWithLifecycle()
+
     var showControls by remember { mutableStateOf(true) }
+    var showTextOptionsMenu by remember { mutableStateOf(false) }
     var inspectedNode by remember { mutableStateOf<StorageNode?>(null) }
     var nodeToDelete by remember { mutableStateOf<StorageNode?>(null) }
     var showCopyPicker by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
     var apkToInstall by remember { mutableStateOf<File?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    BackHandler(enabled = isTextSearchVisible) {
+        viewModel.closeTextSearch()
+    }
 
     LaunchedEffect(initialPath, categoryName, directoryPath) {
         viewModel.initialize(initialPath, categoryName, directoryPath)
@@ -140,164 +158,266 @@ fun UnifiedPreviewScreen(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(if (isMediaMode) Color.Black else MaterialTheme.colorScheme.background)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (isMediaMode) {
-                    showControls = !showControls
-                }
-            }
-    ) {
-        // Main Preview Content Area
-        Box(modifier = Modifier.fillMaxSize()) {
-            when (val state = previewState) {
-                is PreviewState.Loading -> {
-                    LoadingPreviewContent(file = state.file)
-                }
+    val isTextMode = previewType == PreviewType.TEXT
+    val textReadyState = previewState as? PreviewState.TextReady
 
-                is PreviewState.ImageReady -> {
-                    ImagePreviewContent(file = state.file)
-                }
-
-                is PreviewState.VideoReady -> {
-                    VideoPreviewContent(file = state.file, metadata = state.metadata)
-                }
-
-                is PreviewState.AudioReady -> {
-                    AudioPreviewContent(file = state.file, metadata = state.metadata)
-                }
-
-                is PreviewState.TextReady -> {
-                    TextPreviewContent(
-                        file = state.file,
-                        lines = state.lines,
-                        isTruncated = state.isTruncated,
-                        totalLines = state.totalLines,
-                        totalBytes = state.totalBytes,
-                        showLineNumbers = showLineNumbers,
-                        wordWrap = wordWrap,
-                        isMonospace = isMonospace,
-                        modifier = Modifier.padding(top = 64.dp, bottom = 64.dp)
-                    )
-                }
-
-                is PreviewState.PdfReady -> {
-                    PdfPreviewContent(
-                        file = state.file,
-                        pageCount = state.pageCount,
-                        currentPageIndex = state.currentPageIndex,
-                        currentPageBitmap = state.currentPageBitmap,
-                        onPreviousPage = { viewModel.previousPdfPage() },
-                        onNextPage = { viewModel.nextPdfPage() },
-                        modifier = Modifier.padding(top = 64.dp, bottom = 64.dp)
-                    )
-                }
-
-                is PreviewState.Unsupported -> {
-                    UnsupportedPreviewContent(
-                        file = state.file,
-                        mimeType = state.mimeType,
-                        reason = state.reason,
-                        onOpenWith = {
-                            currentFile?.let { FileIntentDispatcher.openWith(context, it) }
-                        },
-                        onShowProperties = {
-                            currentFile?.let { inspectedNode = it }
-                        },
-                        onInstallApk = {
-                            apkToInstall = state.file
-                        },
-                        modifier = Modifier.padding(top = 64.dp, bottom = 64.dp)
-                    )
-                }
-
-                is PreviewState.Error -> {
-                    ErrorPreviewContent(
-                        file = state.file,
-                        message = state.message,
-                        onRetry = { viewModel.retry() },
-                        onOpenWith = {
-                            currentFile?.let { FileIntentDispatcher.openWith(context, it) }
-                        },
-                        modifier = Modifier.padding(top = 64.dp, bottom = 64.dp)
-                    )
-                }
-            }
-        }
-
-        // Top Overlay Bar
-        AnimatedVisibility(
-            visible = showControls || !isMediaMode,
-            enter = fadeIn() + slideInVertically(initialOffsetY = { -it }),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { -it }),
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
-            UnifiedTopBar(
-                title = currentFile?.name ?: "Preview",
-                subtitle = subtitle,
-                onNavigateBack = onNavigateBack,
-                onOpenWith = {
-                    currentFile?.let { FileIntentDispatcher.openWith(context, it) }
-                },
-                onShowProperties = {
-                    currentFile?.let { inspectedNode = it }
-                },
-                isDarkOverlay = isMediaMode,
-                customActions = {
-                    if (previewType == PreviewType.TEXT) {
-                        IconButton(onClick = { viewModel.toggleLineNumbers() }) {
+    val topBarComposable: @Composable () -> Unit = {
+        UnifiedTopBar(
+            title = currentFile?.name ?: "Preview",
+            subtitle = subtitle,
+            onNavigateBack = onNavigateBack,
+            onOpenWith = {
+                currentFile?.let { FileIntentDispatcher.openWith(context, it) }
+            },
+            onShowProperties = {
+                currentFile?.let { inspectedNode = it }
+            },
+            isDarkOverlay = isMediaMode,
+            customActions = {
+                if (isTextMode) {
+                    IconButton(
+                        onClick = {
+                            if (isTextSearchVisible) viewModel.closeTextSearch()
+                            else viewModel.openTextSearch()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search text",
+                            tint = if (isTextSearchVisible) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { showTextOptionsMenu = true }) {
                             Icon(
-                                imageVector = Icons.Default.FormatListNumbered,
-                                contentDescription = "Toggle line numbers",
-                                tint = if (showLineNumbers) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Text viewer options"
                             )
                         }
-                        IconButton(onClick = { viewModel.toggleWordWrap() }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.WrapText,
-                                contentDescription = "Toggle word wrap",
-                                tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        DropdownMenu(
+                            expanded = showTextOptionsMenu,
+                            onDismissRequest = { showTextOptionsMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (showLineNumbers) "Hide line numbers" else "Show line numbers") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.FormatListNumbered,
+                                        contentDescription = null,
+                                        tint = if (showLineNumbers) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    showTextOptionsMenu = false
+                                    viewModel.toggleLineNumbers()
+                                }
                             )
-                        }
-                        IconButton(onClick = { viewModel.toggleMonospace() }) {
-                            Icon(
-                                imageVector = Icons.Default.Code,
-                                contentDescription = "Toggle monospace",
-                                tint = if (isMonospace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            DropdownMenuItem(
+                                text = { Text(if (wordWrap) "Disable word wrap" else "Enable word wrap") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.WrapText,
+                                        contentDescription = null,
+                                        tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    showTextOptionsMenu = false
+                                    viewModel.toggleWordWrap()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isMonospace) "Standard font" else "Monospace font") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Code,
+                                        contentDescription = null,
+                                        tint = if (isMonospace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    showTextOptionsMenu = false
+                                    viewModel.toggleMonospace()
+                                }
                             )
                         }
                     }
                 }
-            )
-        }
+            }
+        )
+    }
 
-        // Bottom Action Bar
-        AnimatedVisibility(
-            visible = showControls || !isMediaMode,
-            enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
-            exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
-            modifier = Modifier.align(Alignment.BottomCenter)
+    val bottomBarComposable: @Composable () -> Unit = {
+        UnifiedBottomBar(
+            hasPrevious = hasPrevious,
+            hasNext = hasNext,
+            onNavigatePrevious = { viewModel.navigatePrevious() },
+            onShare = {
+                currentFile?.let { FileIntentDispatcher.share(context, it) }
+            },
+            onCopy = { showCopyPicker = true },
+            onMove = { showMovePicker = true },
+            onDelete = {
+                currentFile?.let { nodeToDelete = it }
+            },
+            onNavigateNext = { viewModel.navigateNext() },
+            isDarkOverlay = isMediaMode
+        )
+    }
+
+    if (isTextMode && textReadyState != null) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .imePadding()
         ) {
-            UnifiedBottomBar(
-                hasPrevious = hasPrevious,
-                hasNext = hasNext,
-                onNavigatePrevious = { viewModel.navigatePrevious() },
-                onShare = {
-                    currentFile?.let { FileIntentDispatcher.share(context, it) }
-                },
-                onCopy = { showCopyPicker = true },
-                onMove = { showMovePicker = true },
-                onDelete = {
-                    currentFile?.let { nodeToDelete = it }
-                },
-                onNavigateNext = { viewModel.navigateNext() },
-                isDarkOverlay = isMediaMode
+            topBarComposable()
+            AnimatedVisibility(visible = isTextSearchVisible) {
+                TextSearchBar(
+                    query = textSearchQuery,
+                    caseSensitive = textSearchCaseSensitive,
+                    matchCount = textSearchMatches.size,
+                    activeMatchIndex = activeTextMatchIndex,
+                    isTruncated = textReadyState.isTruncated,
+                    previewedLines = textReadyState.lines.size,
+                    totalLines = textReadyState.totalLines,
+                    onQueryChange = { viewModel.updateTextSearchQuery(it) },
+                    onToggleCaseSensitive = { viewModel.toggleTextSearchCaseSensitive() },
+                    onPreviousMatch = { viewModel.previousTextSearchMatch() },
+                    onNextMatch = { viewModel.nextTextSearchMatch() },
+                    onClose = { viewModel.closeTextSearch() }
+                )
+            }
+            TextPreviewContent(
+                file = textReadyState.file,
+                lines = textReadyState.lines,
+                isTruncated = textReadyState.isTruncated,
+                totalLines = textReadyState.totalLines,
+                totalBytes = textReadyState.totalBytes,
+                showLineNumbers = showLineNumbers,
+                wordWrap = wordWrap,
+                isMonospace = isMonospace,
+                searchMatches = textSearchMatches,
+                activeMatchIndex = activeTextMatchIndex,
+                modifier = Modifier.weight(1f)
             )
+            bottomBarComposable()
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(if (isMediaMode) Color.Black else MaterialTheme.colorScheme.background)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (isMediaMode) {
+                        showControls = !showControls
+                    }
+                }
+        ) {
+            // Main Preview Content Area
+            Box(modifier = Modifier.fillMaxSize()) {
+                when (val state = previewState) {
+                    is PreviewState.Loading -> {
+                        LoadingPreviewContent(file = state.file)
+                    }
+
+                    is PreviewState.ImageReady -> {
+                        ImagePreviewContent(file = state.file)
+                    }
+
+                    is PreviewState.VideoReady -> {
+                        VideoPreviewContent(file = state.file, metadata = state.metadata)
+                    }
+
+                    is PreviewState.AudioReady -> {
+                        AudioPreviewContent(file = state.file, metadata = state.metadata)
+                    }
+
+                    is PreviewState.TextReady -> {
+                        TextPreviewContent(
+                            file = state.file,
+                            lines = state.lines,
+                            isTruncated = state.isTruncated,
+                            totalLines = state.totalLines,
+                            totalBytes = state.totalBytes,
+                            showLineNumbers = showLineNumbers,
+                            wordWrap = wordWrap,
+                            isMonospace = isMonospace,
+                            modifier = Modifier.padding(top = 64.dp, bottom = 64.dp)
+                        )
+                    }
+
+                    is PreviewState.PdfReady -> {
+                        PdfPreviewContent(
+                            file = state.file,
+                            pageCount = state.pageCount,
+                            currentPageIndex = state.currentPageIndex,
+                            currentPageBitmap = state.currentPageBitmap,
+                            onPreviousPage = { viewModel.previousPdfPage() },
+                            onNextPage = { viewModel.nextPdfPage() },
+                            modifier = Modifier.padding(top = 64.dp, bottom = 64.dp)
+                        )
+                    }
+
+                    is PreviewState.Unsupported -> {
+                        UnsupportedPreviewContent(
+                            file = state.file,
+                            mimeType = state.mimeType,
+                            reason = state.reason,
+                            onOpenWith = {
+                                currentFile?.let { FileIntentDispatcher.openWith(context, it) }
+                            },
+                            onShowProperties = {
+                                currentFile?.let { inspectedNode = it }
+                            },
+                            onInstallApk = {
+                                apkToInstall = state.file
+                            },
+                            modifier = Modifier.padding(top = 64.dp, bottom = 64.dp)
+                        )
+                    }
+
+                    is PreviewState.Error -> {
+                        ErrorPreviewContent(
+                            file = state.file,
+                            message = state.message,
+                            onRetry = { viewModel.retry() },
+                            onOpenWith = {
+                                currentFile?.let { FileIntentDispatcher.openWith(context, it) }
+                            },
+                            modifier = Modifier.padding(top = 64.dp, bottom = 64.dp)
+                        )
+                    }
+                }
+            }
+
+            // Top Overlay Bar
+            AnimatedVisibility(
+                visible = showControls || !isMediaMode,
+                enter = fadeIn() + slideInVertically(initialOffsetY = { -it }),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { -it }),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                topBarComposable()
+            }
+
+            // Bottom Action Bar
+            AnimatedVisibility(
+                visible = showControls || !isMediaMode,
+                enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                bottomBarComposable()
+            }
         }
     }
 

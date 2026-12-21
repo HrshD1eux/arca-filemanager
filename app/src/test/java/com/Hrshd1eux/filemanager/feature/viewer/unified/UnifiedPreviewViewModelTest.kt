@@ -7,6 +7,7 @@ import com.Hrshd1eux.filemanager.feature.viewer.image.decoder.ImageBitmapDecoder
 import com.Hrshd1eux.filemanager.feature.viewer.image.model.ImageDimensions
 import com.Hrshd1eux.filemanager.feature.viewer.unified.model.PreviewState
 import com.Hrshd1eux.filemanager.feature.viewer.unified.model.PreviewType
+import com.Hrshd1eux.filemanager.feature.viewer.unified.model.TextSearchMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -215,5 +216,94 @@ class UnifiedPreviewViewModelTest {
         assertFalse(dismissed)
         assertEquals(1, viewModel.files.value.size)
         assertEquals("doc2.txt", viewModel.currentFile?.name)
+    }
+
+    @Test
+    fun `text search matcher finds multiple occurrences and respects case sensitivity`() {
+        val lines = listOf(
+            "Hello world, hello WORLD!",
+            "Nothing here",
+            "aaaa"
+        )
+
+        assertTrue(TextSearchMatcher.findMatches(lines, "").isEmpty())
+
+        val insensitive = TextSearchMatcher.findMatches(lines, "hello", caseSensitive = false)
+        assertEquals(2, insensitive.size)
+        assertEquals(0, insensitive[0].lineIndex)
+        assertEquals(0, insensitive[0].start)
+        assertEquals(5, insensitive[0].endExclusive)
+        assertEquals(13, insensitive[1].start)
+        assertEquals(18, insensitive[1].endExclusive)
+
+        val sensitive = TextSearchMatcher.findMatches(lines, "Hello", caseSensitive = true)
+        assertEquals(1, sensitive.size)
+        assertEquals(0, sensitive[0].start)
+
+        // Non-overlapping match advance on repeated chars
+        val repeats = TextSearchMatcher.findMatches(lines, "aa", caseSensitive = true)
+        assertEquals(2, repeats.size)
+        assertEquals(0, repeats[0].start)
+        assertEquals(2, repeats[1].start)
+    }
+
+    @Test
+    fun `text search lifecycle supports cycling, case toggle, file switch, and close`() = runTest(testDispatcher) {
+        val file1 = tempFolder.newFile("a_notes.txt").apply {
+            writeText("Alpha item\nalpha SECOND\nNo hit\nALPHA third")
+        }
+        val file2 = tempFolder.newFile("b_notes.txt").apply {
+            writeText("Only one alpha here")
+        }
+        val file3 = tempFolder.newFile("c_binary.bin").apply {
+            writeBytes(byteArrayOf(0x01, 0x02))
+        }
+
+        viewModel.initialize(
+            initialPath = file1.absolutePath,
+            directoryPath = tempFolder.root.absolutePath
+        )
+        advanceUntilIdle()
+
+        viewModel.openTextSearch()
+        assertTrue(viewModel.isTextSearchVisible.value)
+
+        viewModel.updateTextSearchQuery("alpha")
+        advanceUntilIdle()
+
+        assertEquals(3, viewModel.textSearchMatches.value.size)
+        assertEquals(0, viewModel.activeTextMatchIndex.value)
+
+        viewModel.nextTextSearchMatch()
+        assertEquals(1, viewModel.activeTextMatchIndex.value)
+        viewModel.nextTextSearchMatch()
+        assertEquals(2, viewModel.activeTextMatchIndex.value)
+        // Wrap last -> first
+        viewModel.nextTextSearchMatch()
+        assertEquals(0, viewModel.activeTextMatchIndex.value)
+        // Wrap first -> last
+        viewModel.previousTextSearchMatch()
+        assertEquals(2, viewModel.activeTextMatchIndex.value)
+
+        viewModel.toggleTextSearchCaseSensitive()
+        advanceUntilIdle()
+        assertTrue(viewModel.textSearchCaseSensitive.value)
+        assertEquals(1, viewModel.textSearchMatches.value.size)
+        assertEquals(1, viewModel.textSearchMatches.value[0].lineIndex)
+
+        // Switching to next text file recomputes active query against new file
+        viewModel.navigateNext()
+        advanceUntilIdle()
+        assertEquals(file2.name, viewModel.currentFile?.name)
+        assertEquals(1, viewModel.textSearchMatches.value.size)
+        assertEquals(0, viewModel.activeTextMatchIndex.value)
+
+        // Switching to non-text file closes search automatically
+        viewModel.navigateNext()
+        advanceUntilIdle()
+        assertEquals(file3.name, viewModel.currentFile?.name)
+        assertFalse(viewModel.isTextSearchVisible.value)
+        assertEquals("", viewModel.textSearchQuery.value)
+        assertTrue(viewModel.textSearchMatches.value.isEmpty())
     }
 }
