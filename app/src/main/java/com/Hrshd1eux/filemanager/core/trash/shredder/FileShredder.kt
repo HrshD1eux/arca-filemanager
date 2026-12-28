@@ -1,21 +1,26 @@
 package com.Hrshd1eux.filemanager.core.trash.shredder
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.SecureRandom
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
 
 /**
  * High-security anti-recovery cryptographic file shredder.
  *
  * Implements:
- * 1. Multi-Pass CSPRNG Overwriting in 64KB synchronous buffers ("rws" mode).
+ * 1. Multi-Pass CSPRNG Overwriting in 64KB buffers with best-effort hardware flush.
  * 2. Magic Header Zeroing: Overwrites first 8KB with zeroes (0x00) to destroy file headers.
- * 3. Hardware Write Cache Flush: FileDescriptor.sync() and FileChannel.force(true).
+ * 3. Hardware Write Cache Flush: FileDescriptor.sync() and FileChannel.force(true) where supported.
  * 4. Dentry & Metadata Scrambling: Truncation to 0 bytes, UUID renaming, epoch timestamp resetting before unlink.
+ * 5. Resilient fallback unlink if FUSE/scoped mounts reject in-place open/sync while permitting unlink.
  */
 object FileShredder {
 
@@ -23,97 +28,133 @@ object FileShredder {
     private const val MAGIC_HEADER_SIZE = 8 * 1024L // 8 KB
     private val secureRandom = SecureRandom()
 
-    suspend fun shred(file: File, dispatcher: CoroutineDispatcher = Dispatchers.IO): Result<Unit> = withContext(dispatcher) {
+    suspend fun shred(
+        file: File,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        onBytesProcessed: ((Long) -> Unit)? = null
+    ): Result<Unit> = withContext(dispatcher) {
         runCatching {
+            coroutineContext.ensureActive()
             if (!file.exists()) return@runCatching
 
             if (file.isDirectory) {
-                shredDirectoryInternal(file)
+                shredDirectoryInternal(file, onBytesProcessed, coroutineContext)
             } else {
-                shredFileInternal(file)
+                shredFileInternal(file, onBytesProcessed, coroutineContext)
             }
         }
     }
 
-    private fun shredFileInternal(file: File) {
+    private fun shredFileInternal(
+        file: File,
+        onBytesProcessed: ((Long) -> Unit)?,
+        coroutineContext: CoroutineContext
+    ) {
+        coroutineContext.ensureActive()
         if (!file.canWrite()) {
-            file.setWritable(true)
+            runCatching { file.setWritable(true) }
         }
 
         val length = file.length()
 
         if (length > 0L) {
-            // Open in "rws" mode (synchronous writes to both content and metadata)
-            RandomAccessFile(file, "rws").use { raf ->
-                val channel = raf.channel
-                val buffer = ByteArray(BUFFER_SIZE)
+            // Avoid "rws" which forces O_SYNC on every 64KB chunk and stalls/fails on Android FUSE.
+            // If overwriting or syncing is rejected by the filesystem, continue to metadata scramble & unlink.
+            val overwriteResult = runCatching {
+                RandomAccessFile(file, "rw").use { raf ->
+                    val channel = raf.channel
+                    val buffer = ByteArray(BUFFER_SIZE)
 
-                // Pass 1: Multi-pass CSPRNG Overwrite across all allocated clusters
-                var bytesWritten = 0L
-                while (bytesWritten < length) {
-                    val toWrite = minOf(BUFFER_SIZE.toLong(), length - bytesWritten).toInt()
-                    secureRandom.nextBytes(buffer)
-                    raf.write(buffer, 0, toWrite)
-                    bytesWritten += toWrite
+                    // Pass 1: CSPRNG Overwrite across all allocated clusters
+                    var bytesWritten = 0L
+                    while (bytesWritten < length) {
+                        coroutineContext.ensureActive()
+                        val toWrite = minOf(BUFFER_SIZE.toLong(), length - bytesWritten).toInt()
+                        secureRandom.nextBytes(buffer)
+                        raf.write(buffer, 0, toWrite)
+                        bytesWritten += toWrite
+                        onBytesProcessed?.invoke(toWrite.toLong())
+                    }
+
+                    // Pass 2: Magic Header Zeroing (first 8KB overwritten with 0x00)
+                    coroutineContext.ensureActive()
+                    raf.seek(0)
+                    val zeroHeaderBytes = minOf(MAGIC_HEADER_SIZE, length).toInt()
+                    val zeroBuffer = ByteArray(zeroHeaderBytes) // 0x00 filled by default
+                    raf.write(zeroBuffer, 0, zeroHeaderBytes)
+
+                    // Best-effort hardware write cache flush (non-fatal on FUSE/virtual filesystems)
+                    runCatching {
+                        channel.force(true)
+                        raf.fd.sync()
+                    }
+
+                    // Dentry Scrambling: Truncate file to 0 bytes
+                    runCatching {
+                        channel.truncate(0L)
+                        channel.force(true)
+                        raf.fd.sync()
+                    }
                 }
-
-                // Pass 2: Magic Header Zeroing (first 8KB overwritten with 0x00)
-                raf.seek(0)
-                val zeroHeaderBytes = minOf(MAGIC_HEADER_SIZE, length).toInt()
-                val zeroBuffer = ByteArray(zeroHeaderBytes) // 0x00 filled by default
-                raf.write(zeroBuffer, 0, zeroHeaderBytes)
-
-                // Hardware write cache flush
-                channel.force(true)
-                raf.fd.sync()
-
-                // Dentry Scrambling: Truncate file to 0 bytes
-                channel.truncate(0L)
-                channel.force(true)
-                raf.fd.sync()
             }
+            val err = overwriteResult.exceptionOrNull()
+            if (err is CancellationException) throw err
         }
 
+        coroutineContext.ensureActive()
+
         // Dentry & Metadata Scrambling: Reset last modified to epoch (0)
-        file.setLastModified(0L)
+        runCatching { file.setLastModified(0L) }
 
         // Rename to randomized UUID to prevent directory slack analysis
         val parent = file.parentFile
         val scrambledFile = if (parent != null) File(parent, "${UUID.randomUUID()}.tmp") else null
-        val renamed = scrambledFile != null && file.renameTo(scrambledFile)
+        val renamed = scrambledFile != null && runCatching { file.renameTo(scrambledFile) }.getOrDefault(false)
         val targetToDelete = if (renamed) scrambledFile!! else file
 
         // Final unlink
-        if (!targetToDelete.delete()) {
+        if (targetToDelete.exists() && !targetToDelete.delete()) {
             targetToDelete.deleteRecursively()
         }
-        if (file.exists()) {
-            file.delete()
+        if (file.exists() && !file.delete()) {
+            file.deleteRecursively()
+        }
+        if (targetToDelete.exists() || file.exists()) {
+            throw IOException("Failed to permanently delete '${file.name}'")
         }
     }
 
-    private fun shredDirectoryInternal(dir: File) {
+    private fun shredDirectoryInternal(
+        dir: File,
+        onBytesProcessed: ((Long) -> Unit)?,
+        coroutineContext: CoroutineContext
+    ) {
+        coroutineContext.ensureActive()
         val children = dir.listFiles()
         if (children != null) {
             for (child in children) {
+                coroutineContext.ensureActive()
                 if (child.isDirectory) {
-                    shredDirectoryInternal(child)
+                    shredDirectoryInternal(child, onBytesProcessed, coroutineContext)
                 } else {
-                    shredFileInternal(child)
+                    shredFileInternal(child, onBytesProcessed, coroutineContext)
                 }
             }
         }
 
-        dir.setLastModified(0L)
+        runCatching { dir.setLastModified(0L) }
         val parent = dir.parentFile
         val scrambledDir = if (parent != null) File(parent, "${UUID.randomUUID()}.tmp") else null
-        val renamed = scrambledDir != null && dir.renameTo(scrambledDir)
+        val renamed = scrambledDir != null && runCatching { dir.renameTo(scrambledDir) }.getOrDefault(false)
         val targetToDelete = if (renamed) scrambledDir!! else dir
-        if (!targetToDelete.delete()) {
+        if (targetToDelete.exists() && !targetToDelete.delete()) {
             targetToDelete.deleteRecursively()
         }
-        if (dir.exists()) {
+        if (dir.exists() && !dir.delete()) {
             dir.deleteRecursively()
+        }
+        if (targetToDelete.exists() || dir.exists()) {
+            throw IOException("Failed to permanently delete directory '${dir.name}'")
         }
     }
 }

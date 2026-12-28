@@ -3,8 +3,11 @@ package com.Hrshd1eux.filemanager.feature.trash
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.Hrshd1eux.filemanager.core.operations.model.OperationProgress
 import com.Hrshd1eux.filemanager.core.trash.manager.TrashManager
 import com.Hrshd1eux.filemanager.core.trash.model.TrashEntry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -60,8 +63,17 @@ class TrashViewModel @JvmOverloads constructor(
     private val _isOperating = MutableStateFlow(false)
     val isOperating: StateFlow<Boolean> = _isOperating.asStateFlow()
 
-    private val _userMessage = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 1)
+    private val _operationProgress = MutableStateFlow<OperationProgress?>(null)
+    val operationProgress: StateFlow<OperationProgress?> = _operationProgress.asStateFlow()
+
+    private val _userMessage = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
+
+    private var activeOperationJob: Job? = null
+
+    fun cancelActiveOperation() {
+        activeOperationJob?.cancel()
+    }
 
     fun updateSortBy(sort: TrashSortBy) {
         _sortBy.value = sort
@@ -118,43 +130,131 @@ class TrashViewModel @JvmOverloads constructor(
     }
 
     fun shredPermanently(entry: TrashEntry) {
-        viewModelScope.launch {
+        activeOperationJob?.cancel()
+        activeOperationJob = viewModelScope.launch {
             _isOperating.value = true
-            trashManager.shred(entry).onSuccess {
-                _selectedIds.value = _selectedIds.value - entry.id
-                _userMessage.tryEmit("Cryptographically shredded \"${entry.originalName}\"")
-            }.onFailure { err ->
-                _userMessage.tryEmit("Failed to shred: ${err.localizedMessage ?: "Unknown error"}")
+            _operationProgress.value = OperationProgress(
+                bytesProcessed = 0L,
+                totalBytes = entry.sizeBytes,
+                filesProcessed = 0,
+                totalFiles = 1,
+                currentFileName = entry.originalName
+            )
+            var bytesDone = 0L
+            try {
+                trashManager.shred(entry) { chunk ->
+                    bytesDone += chunk
+                    _operationProgress.value = OperationProgress(
+                        bytesProcessed = bytesDone.coerceAtMost(entry.sizeBytes),
+                        totalBytes = entry.sizeBytes,
+                        filesProcessed = 0,
+                        totalFiles = 1,
+                        currentFileName = entry.originalName
+                    )
+                }.onSuccess {
+                    _selectedIds.value = _selectedIds.value - entry.id
+                    _userMessage.tryEmit("Cryptographically shredded \"${entry.originalName}\"")
+                }.onFailure { err ->
+                    _userMessage.tryEmit("Failed to shred: ${err.localizedMessage ?: "Unknown error"}")
+                }
+            } catch (_: CancellationException) {
+                _userMessage.tryEmit("Permanent delete cancelled")
+            } finally {
+                _operationProgress.value = null
+                _isOperating.value = false
+                activeOperationJob = null
             }
-            _isOperating.value = false
         }
     }
 
     fun shredMultiple(entriesToShred: List<TrashEntry>) {
-        viewModelScope.launch {
+        if (entriesToShred.isEmpty()) return
+        activeOperationJob?.cancel()
+        activeOperationJob = viewModelScope.launch {
             _isOperating.value = true
+            val totalFiles = entriesToShred.size
+            val totalBytes = entriesToShred.sumOf { it.sizeBytes }
+            _operationProgress.value = OperationProgress(
+                bytesProcessed = 0L,
+                totalBytes = totalBytes,
+                filesProcessed = 0,
+                totalFiles = totalFiles,
+                currentFileName = entriesToShred.first().originalName
+            )
+
             var successCount = 0
-            for (entry in entriesToShred) {
-                trashManager.shred(entry).onSuccess {
-                    successCount++
+            var failCount = 0
+            var firstError: Throwable? = null
+            var processedBytes = 0L
+            val shreddedIds = mutableSetOf<String>()
+
+            try {
+                for (entry in entriesToShred) {
+                    var entryBytes = 0L
+                    trashManager.shred(entry) { chunk ->
+                        entryBytes += chunk
+                        _operationProgress.value = OperationProgress(
+                            bytesProcessed = (processedBytes + entryBytes.coerceAtMost(entry.sizeBytes)),
+                            totalBytes = totalBytes,
+                            filesProcessed = successCount,
+                            totalFiles = totalFiles,
+                            currentFileName = entry.originalName
+                        )
+                    }.onSuccess {
+                        successCount++
+                        shreddedIds.add(entry.id)
+                    }.onFailure { err ->
+                        failCount++
+                        if (firstError == null) firstError = err
+                    }
+                    processedBytes += entry.sizeBytes
+                    _operationProgress.value = OperationProgress(
+                        bytesProcessed = processedBytes,
+                        totalBytes = totalBytes,
+                        filesProcessed = successCount,
+                        totalFiles = totalFiles,
+                        currentFileName = entry.originalName
+                    )
                 }
+
+                _selectedIds.value = _selectedIds.value - shreddedIds
+                val msg = when {
+                    failCount == 0 -> "Permanently shredded $successCount file(s)"
+                    successCount > 0 -> "Shredded $successCount file(s); $failCount failed: ${firstError?.localizedMessage ?: "Unknown error"}"
+                    else -> "Failed to shred selected items: ${firstError?.localizedMessage ?: "Unknown error"}"
+                }
+                _userMessage.tryEmit(msg)
+            } catch (_: CancellationException) {
+                _selectedIds.value = _selectedIds.value - shreddedIds
+                _userMessage.tryEmit("Permanent delete cancelled ($successCount file(s) shredded)")
+            } finally {
+                _operationProgress.value = null
+                _isOperating.value = false
+                activeOperationJob = null
             }
-            _selectedIds.value = emptySet()
-            _userMessage.tryEmit("Permanently shredded $successCount file(s)")
-            _isOperating.value = false
         }
     }
 
     fun emptyTrash() {
-        viewModelScope.launch {
+        activeOperationJob?.cancel()
+        activeOperationJob = viewModelScope.launch {
             _isOperating.value = true
-            trashManager.emptyTrash().onSuccess { count ->
-                _selectedIds.value = emptySet()
-                _userMessage.tryEmit("Emptied trash ($count items shredded)")
-            }.onFailure { err ->
-                _userMessage.tryEmit("Failed to empty trash: ${err.localizedMessage ?: "Unknown error"}")
+            try {
+                trashManager.emptyTrash { progress ->
+                    _operationProgress.value = progress
+                }.onSuccess { count ->
+                    _selectedIds.value = emptySet()
+                    _userMessage.tryEmit("Emptied trash ($count items shredded)")
+                }.onFailure { err ->
+                    _userMessage.tryEmit("Failed to empty trash: ${err.localizedMessage ?: "Unknown error"}")
+                }
+            } catch (_: CancellationException) {
+                _userMessage.tryEmit("Empty trash cancelled")
+            } finally {
+                _operationProgress.value = null
+                _isOperating.value = false
+                activeOperationJob = null
             }
-            _isOperating.value = false
         }
     }
 }

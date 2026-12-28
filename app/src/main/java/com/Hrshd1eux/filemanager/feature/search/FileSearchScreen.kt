@@ -76,6 +76,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -199,8 +201,16 @@ fun FileSearchScreen(
         viewModel.clearSelection()
     }
 
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.userMessage.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             if (isSelectionMode) {
                 TopAppBar(
@@ -683,7 +693,7 @@ fun FileSearchScreen(
         operationProgress?.let { progress ->
             OperationProgressDialog(
                 progress = progress,
-                onCancel = { /* background cancellable */ }
+                onCancel = { viewModel.cancelActiveOperation() }
             )
         }
     }

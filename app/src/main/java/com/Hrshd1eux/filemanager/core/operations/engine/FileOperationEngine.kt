@@ -1,5 +1,9 @@
 package com.Hrshd1eux.filemanager.core.operations.engine
 
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.Hrshd1eux.filemanager.ArcaApplication
 import com.Hrshd1eux.filemanager.core.operations.model.ConflictResolution
 import com.Hrshd1eux.filemanager.core.operations.model.OperationProgress
 import com.Hrshd1eux.filemanager.core.operations.model.OperationResult
@@ -529,50 +533,128 @@ class FileOperationEngine(
     }
 
     /**
-     * Recursively deletes a list of files or directories (local or remote).
+     * Recursively deletes a list of files or directories (local, SAF content URI, or remote).
      */
     suspend fun delete(
         targets: List<StorageNode>,
         onProgress: ((OperationProgress) -> Unit)? = null
     ): Result<OperationResult> = withContext(ioDispatcher) {
         runCatching {
+            if (targets.isEmpty()) {
+                return@runCatching OperationResult.Success(filesProcessed = 0, bytesProcessed = 0L)
+            }
+
+            val totalFiles = targets.size
+            var totalBytes = 0L
+            for (target in targets) {
+                coroutineContext.ensureActive()
+                val safUri = extractSafUri(target)
+                if (safUri != null) {
+                    totalBytes += target.size
+                } else {
+                    when (val resolved = resolveNode(target)) {
+                        is ResolvedNode.Local -> {
+                            val file = resolved.file
+                            if (file.exists()) {
+                                totalBytes += calculateLocalTargetSize(file)
+                            }
+                        }
+                        is ResolvedNode.Remote -> {
+                            totalBytes += target.size
+                        }
+                    }
+                }
+            }
+
+            emitProgress(
+                onProgress = onProgress,
+                bytesProcessed = 0L,
+                totalBytes = totalBytes,
+                filesProcessed = 0,
+                totalFiles = totalFiles,
+                currentFileName = targets.first().name
+            )
+
             var filesProcessed = 0
             var bytesProcessed = 0L
 
             for (target in targets) {
                 coroutineContext.ensureActive()
-                val resolved = resolveNode(target)
+                val safUri = extractSafUri(target)
+                if (safUri != null) {
+                    val resolver = ArcaApplication.instance?.contentResolver
+                        ?: throw IOException("ContentResolver unavailable for SAF deletion: ${target.name}")
+                    val deleted = DocumentsContract.deleteDocument(resolver, Uri.parse(safUri))
+                    if (!deleted) {
+                        throw IOException("Failed to delete SAF document: ${target.name}")
+                    }
+                    filesProcessed++
+                    bytesProcessed += target.size
+                    emitProgress(onProgress, bytesProcessed, totalBytes, filesProcessed, totalFiles, target.name)
+                    continue
+                }
 
-                when (resolved) {
+                when (val resolved = resolveNode(target)) {
                     is ResolvedNode.Local -> {
                         val file = resolved.file
                         if (!file.exists()) continue
-                        val size = if (file.isDirectory) 0L else file.length()
-                        com.Hrshd1eux.filemanager.core.trash.shredder.FileShredder.shred(file, ioDispatcher).getOrThrow()
+                        val targetSize = calculateLocalTargetSize(file)
+                        var targetBytes = 0L
+                        com.Hrshd1eux.filemanager.core.trash.shredder.FileShredder.shred(
+                            file = file,
+                            dispatcher = ioDispatcher,
+                            onBytesProcessed = { chunk ->
+                                targetBytes += chunk
+                                val currentTotal = bytesProcessed + targetBytes.coerceAtMost(targetSize)
+                                emitProgress(onProgress, currentTotal, totalBytes, filesProcessed, totalFiles, target.name)
+                            }
+                        ).getOrThrow()
+                        notifyMediaScanner(file.absolutePath)
                         filesProcessed++
-                        bytesProcessed += size
+                        bytesProcessed += targetSize
                     }
                     is ResolvedNode.Remote -> {
-                        if (target.isDirectory) {
+                        val remoteRes = if (target.isDirectory) {
                             resolved.operator.deleteRecursive(target)
                         } else {
-                            val res = resolved.operator.delete(target)
-                            if (res.isFailure) {
-                                throw res.exceptionOrNull() ?: IOException("Failed to delete remote file: ${target.path}")
-                            }
+                            resolved.operator.delete(target)
+                        }
+                        if (remoteRes.isFailure) {
+                            throw remoteRes.exceptionOrNull() ?: IOException("Failed to delete remote item: ${target.path}")
                         }
                         filesProcessed++
                         bytesProcessed += target.size
                     }
                 }
 
-                emitProgress(onProgress, bytesProcessed, bytesProcessed, filesProcessed, targets.size, target.name)
+                emitProgress(onProgress, bytesProcessed, totalBytes, filesProcessed, totalFiles, target.name)
             }
 
             OperationResult.Success(
                 filesProcessed = filesProcessed,
                 bytesProcessed = bytesProcessed
             )
+        }
+    }
+
+    private fun extractSafUri(node: StorageNode): String? {
+        val candidate = node.uriString ?: node.path
+        return candidate.takeIf { it.startsWith("content://", ignoreCase = true) }
+    }
+
+    private fun calculateLocalTargetSize(file: File): Long {
+        return if (file.isDirectory) {
+            file.walkTopDown().onFail { _, _ -> }.sumOf { if (it.isFile) it.length() else 0L }
+        } else {
+            file.length()
+        }
+    }
+
+    private fun notifyMediaScanner(path: String) {
+        runCatching {
+            ArcaApplication.instance?.let { ctx ->
+                MediaScannerConnection.scanFile(ctx, arrayOf(path), null, null)
+            }
         }
     }
 

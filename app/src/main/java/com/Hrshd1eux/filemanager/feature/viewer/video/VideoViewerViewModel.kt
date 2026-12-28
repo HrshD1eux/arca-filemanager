@@ -293,7 +293,7 @@ class VideoViewerViewModel @JvmOverloads constructor(
             val success = if (!permanent) {
                 TrashManager.getInstance().moveToTrash(node).isSuccess
             } else {
-                categoryRepository.deleteFile(node).isSuccess
+                operationEngine.delete(listOf(node)).getOrNull() is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Success
             }
             if (success) {
                 val currentList = _videos.value.toMutableList()

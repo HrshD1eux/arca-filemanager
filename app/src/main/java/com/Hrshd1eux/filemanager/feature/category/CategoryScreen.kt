@@ -99,6 +99,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -231,8 +233,16 @@ fun CategoryScreen(
         else -> category.displayName
     }
 
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.userMessage.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             if (isSelectionMode) {
                 // Contextual Multi-Selection TopAppBar
@@ -853,8 +863,8 @@ fun CategoryScreen(
         DeleteConfirmationDialog(
             node = node,
             onConfirmDelete = { permanent ->
-                viewModel.deleteSingle(node, permanent = permanent)
                 nodeToDelete = null
+                viewModel.deleteSingle(node, permanent = permanent)
             },
             onDismiss = { nodeToDelete = null }
         )
@@ -865,8 +875,8 @@ fun CategoryScreen(
         BulkDeleteConfirmationDialog(
             selectedNodes = selectedNodes.toList(),
             onConfirmDelete = { permanent ->
-                viewModel.deleteSelected(permanent = permanent)
                 showBulkDeleteDialog = false
+                viewModel.deleteSelected(permanent = permanent)
             },
             onDismiss = { showBulkDeleteDialog = false }
         )
@@ -905,7 +915,7 @@ fun CategoryScreen(
         OperationProgressDialog(
             progress = operationProgress!!,
             title = "Processing Files…",
-            onCancel = { /* background execution completes */ }
+            onCancel = { viewModel.cancelActiveOperation() }
         )
     }
 

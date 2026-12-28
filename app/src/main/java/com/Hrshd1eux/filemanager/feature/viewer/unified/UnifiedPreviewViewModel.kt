@@ -14,6 +14,7 @@ import com.Hrshd1eux.filemanager.core.search.model.CategoryFilter
 import com.Hrshd1eux.filemanager.core.storage.model.StorageNode
 import com.Hrshd1eux.filemanager.core.storage.util.toStorageNode
 import com.Hrshd1eux.filemanager.core.trash.manager.TrashManager
+import com.Hrshd1eux.filemanager.core.trash.shredder.FileShredder
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import com.Hrshd1eux.filemanager.core.storage.util.FileTypeResolver
 import com.Hrshd1eux.filemanager.feature.viewer.audio.util.AudioMetadataExtractor
@@ -299,7 +300,7 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
                 TrashManager.getInstance().moveToTrash(node).isSuccess
             } else {
                 val file = File(node.path)
-                runCatching { file.delete() }.getOrDefault(false)
+                FileShredder.shred(file, ioDispatcher).isSuccess
             }
 
             if (success) {

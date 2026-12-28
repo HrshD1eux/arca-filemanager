@@ -218,7 +218,12 @@ fun FileBrowserScreen(
     val effectiveDualPane = isAdaptiveEligible && !userCollapsedDualPane
 
     val rightViewModel: FileBrowserViewModel = viewModel(key = "right_pane_browser_vm")
+    val rightUiState by rightViewModel.uiState.collectAsStateWithLifecycle()
+    val rightSelectedNodeIds by rightViewModel.selectedNodeIds.collectAsStateWithLifecycle()
+    val rightActiveProgress by rightViewModel.activeProgress.collectAsStateWithLifecycle()
+    val rightActiveOperation by rightViewModel.activeOperation.collectAsStateWithLifecycle()
     var activePaneSide by remember { mutableStateOf(com.Hrshd1eux.filemanager.feature.browser.components.PaneSide.LEFT) }
+    var actionSourceVm by remember { mutableStateOf<FileBrowserViewModel?>(null) }
     val isTabsMode by viewModel.isTabsMode.collectAsStateWithLifecycle()
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val activeTabId by viewModel.activeTabId.collectAsStateWithLifecycle()
@@ -332,8 +337,19 @@ fun FileBrowserScreen(
         viewModel.initialize(initialPath, hasPermission, context)
     }
 
+    val hasDeletePermission: (List<StorageNode>) -> Boolean = { targets ->
+        StoragePermissionManager.hasAllFilesAccess(context) ||
+            (targets.isNotEmpty() && targets.all { (it.uriString ?: it.path).startsWith("content://", ignoreCase = true) })
+    }
+
     LaunchedEffect(Unit) {
         viewModel.userMessage.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        rightViewModel.userMessage.collect { message ->
             snackbarHostState.showSnackbar(message)
         }
     }
@@ -427,15 +443,18 @@ fun FileBrowserScreen(
                         onCopy = { bulkNodesToCopy = selectedItems },
                         onCompress = { bulkNodesToCompress = selectedItems },
                         onDelete = {
-                            if (confirmDelete) {
-                                bulkNodesToDelete = selectedItems
-                            } else {
-                                val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                                activeOperationTitle = "Deleting ${selectedItems.size} Items"
-                                viewModel.startDelete(
-                                    targets = selectedItems,
-                                    hasPermission = hasPermission
-                                )
+                            if (selectedItems.isNotEmpty()) {
+                                actionSourceVm = viewModel
+                                if (confirmDelete) {
+                                    bulkNodesToDelete = selectedItems
+                                } else {
+                                    val hasPermission = hasDeletePermission(selectedItems)
+                                    activeOperationTitle = "Deleting ${selectedItems.size} Items"
+                                    viewModel.startDelete(
+                                        targets = selectedItems,
+                                        hasPermission = hasPermission
+                                    )
+                                }
                             }
                         },
                         onEncrypt = {
@@ -512,32 +531,51 @@ fun FileBrowserScreen(
             }
         },
         topBar = {
-            if (selectedNodeIds.isNotEmpty() && uiState is BrowserUiState.Success) {
-                val allItems = (uiState as BrowserUiState.Success).items
-                val selectedItems = allItems.filter { selectedNodeIds.contains(it.id) }
+            val useRightSelection = effectiveDualPane && rightSelectedNodeIds.isNotEmpty() &&
+                (activePaneSide == PaneSide.RIGHT || selectedNodeIds.isEmpty())
+            val activeSelectionVm = if (useRightSelection) rightViewModel else viewModel
+            val activeSelectionIds = if (useRightSelection) rightSelectedNodeIds else selectedNodeIds
+            val activeSelectionUiState = if (useRightSelection) rightUiState else uiState
+
+            if (activeSelectionIds.isNotEmpty() && activeSelectionUiState is BrowserUiState.Success) {
+                val allItems = activeSelectionUiState.items
+                val selectedItems = allItems.filter { activeSelectionIds.contains(it.id) }
 
                 ContextualActionBar(
-                    selectedCount = selectedNodeIds.size,
+                    selectedCount = activeSelectionIds.size,
                     totalCount = allItems.size,
-                    onCloseSelection = { viewModel.clearSelection() },
-                    onSelectAllToggle = { viewModel.selectAll(allItems) },
-                    onBulkCopy = { bulkNodesToCopy = selectedItems },
-                    onBulkMove = { bulkNodesToMove = selectedItems },
-                    onBulkCompress = { bulkNodesToCompress = selectedItems },
+                    onCloseSelection = { activeSelectionVm.clearSelection() },
+                    onSelectAllToggle = { activeSelectionVm.selectAll(allItems) },
+                    onBulkCopy = {
+                        actionSourceVm = activeSelectionVm
+                        bulkNodesToCopy = selectedItems
+                    },
+                    onBulkMove = {
+                        actionSourceVm = activeSelectionVm
+                        bulkNodesToMove = selectedItems
+                    },
+                    onBulkCompress = {
+                        actionSourceVm = activeSelectionVm
+                        bulkNodesToCompress = selectedItems
+                    },
                     onBulkDelete = {
-                        if (confirmDelete) {
-                            bulkNodesToDelete = selectedItems
-                        } else {
-                            val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                            activeOperationTitle = "Deleting ${selectedItems.size} Items"
-                            viewModel.startDelete(
-                                targets = selectedItems,
-                                hasPermission = hasPermission
-                            )
+                        if (selectedItems.isNotEmpty()) {
+                            actionSourceVm = activeSelectionVm
+                            if (confirmDelete) {
+                                bulkNodesToDelete = selectedItems
+                            } else {
+                                val hasPermission = hasDeletePermission(selectedItems)
+                                activeOperationTitle = "Deleting ${selectedItems.size} Items"
+                                activeSelectionVm.startDelete(
+                                    targets = selectedItems,
+                                    hasPermission = hasPermission
+                                )
+                            }
                         }
                     },
                     onShare = { FileIntentDispatcher.shareMultiple(context, selectedItems) },
                     onRename = {
+                        actionSourceVm = activeSelectionVm
                         if (selectedItems.size == 1) {
                             nodeToRename = selectedItems.first()
                         } else if (selectedItems.size > 1) {
@@ -810,6 +848,30 @@ fun FileBrowserScreen(
                 onNavigateToArchiveViewer = onNavigateToArchiveViewer,
                 activePane = activePaneSide,
                 onActivePaneChange = { activePaneSide = it },
+                onCopyClick = { paneVm, node ->
+                    actionSourceVm = paneVm
+                    nodeToCopy = node
+                },
+                onMoveClick = { paneVm, node ->
+                    actionSourceVm = paneVm
+                    nodeToMove = node
+                },
+                onRenameClick = { paneVm, node ->
+                    actionSourceVm = paneVm
+                    nodeToRename = node
+                },
+                onDeleteClick = { paneVm, node ->
+                    actionSourceVm = paneVm
+                    if (confirmDelete) {
+                        nodeToDelete = node
+                    } else {
+                        val hasPermission = hasDeletePermission(listOf(node))
+                        activeOperationTitle = "Deleting ${node.name}"
+                        paneVm.startDelete(targets = listOf(node), hasPermission = hasPermission)
+                    }
+                },
+                onShareClick = { node -> FileIntentDispatcher.share(context, node) },
+                onInfoClick = { node -> selectedNodeForProperties = node },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -986,10 +1048,11 @@ fun FileBrowserScreen(
                                                 nodeToRename = node
                                             },
                                             onDeleteClick = {
+                                                actionSourceVm = viewModel
                                                 if (confirmDelete) {
                                                     nodeToDelete = node
                                                 } else {
-                                                    val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
+                                                    val hasPermission = hasDeletePermission(listOf(node))
                                                     activeOperationTitle = "Deleting ${node.name}"
                                                     viewModel.startDelete(targets = listOf(node), hasPermission = hasPermission)
                                                 }
@@ -1068,10 +1131,11 @@ fun FileBrowserScreen(
                                                 nodeToRename = node
                                             },
                                             onDeleteClick = {
+                                                actionSourceVm = viewModel
                                                 if (confirmDelete) {
                                                     nodeToDelete = node
                                                 } else {
-                                                    val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
+                                                    val hasPermission = hasDeletePermission(listOf(node))
                                                     activeOperationTitle = "Deleting ${node.name}"
                                                     viewModel.startDelete(targets = listOf(node), hasPermission = hasPermission)
                                                 }
@@ -1113,158 +1177,192 @@ fun FileBrowserScreen(
     // Single Copy Destination Picker
     val targetToCopy = nodeToCopy
     if (targetToCopy != null) {
+        val targetVm = actionSourceVm ?: viewModel
         DestinationPickerDialog(
-            storageProvider = viewModel.storageProvider,
+            storageProvider = targetVm.storageProvider,
             title = stringResource(R.string.action_copy_to_ellipsis),
             confirmButtonText = stringResource(R.string.action_copy_here),
             excludedPaths = if (targetToCopy.isDirectory) setOf(targetToCopy.path) else emptySet(),
-            favoritesRepository = viewModel.favoritesRepository,
-            recentsRepository = viewModel.recentsRepository,
-            destinationHistoryRepository = viewModel.lastDestinationRepository,
+            favoritesRepository = targetVm.favoritesRepository,
+            recentsRepository = targetVm.recentsRepository,
+            destinationHistoryRepository = targetVm.lastDestinationRepository,
             onStageForMove = {
                 val toStage = listOf(targetToCopy)
                 nodeToCopy = null
-                viewModel.stageNodesForCopy(toStage)
+                actionSourceVm = null
+                targetVm.stageNodesForCopy(toStage)
             },
             onDestinationSelected = { destination, verifyIntegrity ->
                 nodeToCopy = null
+                actionSourceVm = null
                 activeOperationTitle = "Copying Files"
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                viewModel.startCopy(
+                targetVm.startCopy(
                     sources = listOf(targetToCopy),
                     destination = destination,
                     verifyIntegrity = verifyIntegrity,
                     hasPermission = hasPermission
                 )
             },
-            onDismiss = { nodeToCopy = null }
+            onDismiss = {
+                nodeToCopy = null
+                actionSourceVm = null
+            }
         )
     }
 
     // Bulk Copy Destination Picker
     val targetBulkCopy = bulkNodesToCopy
     if (targetBulkCopy != null) {
+        val targetVm = actionSourceVm ?: viewModel
         DestinationPickerDialog(
-            storageProvider = viewModel.storageProvider,
+            storageProvider = targetVm.storageProvider,
             title = stringResource(R.string.browser_copy_n_items_to, targetBulkCopy.size),
             confirmButtonText = stringResource(R.string.action_copy_here),
             excludedPaths = targetBulkCopy.filter { it.isDirectory }.map { it.path }.toSet(),
-            favoritesRepository = viewModel.favoritesRepository,
-            recentsRepository = viewModel.recentsRepository,
-            destinationHistoryRepository = viewModel.lastDestinationRepository,
+            favoritesRepository = targetVm.favoritesRepository,
+            recentsRepository = targetVm.recentsRepository,
+            destinationHistoryRepository = targetVm.lastDestinationRepository,
             onStageForMove = {
                 val toStage = targetBulkCopy
                 bulkNodesToCopy = null
-                viewModel.stageNodesForCopy(toStage)
+                actionSourceVm = null
+                targetVm.stageNodesForCopy(toStage)
             },
             onDestinationSelected = { destination, verifyIntegrity ->
                 bulkNodesToCopy = null
+                actionSourceVm = null
                 activeOperationTitle = "Copying ${targetBulkCopy.size} Items"
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                viewModel.startCopy(
+                targetVm.startCopy(
                     sources = targetBulkCopy,
                     destination = destination,
                     verifyIntegrity = verifyIntegrity,
                     hasPermission = hasPermission
                 )
             },
-            onDismiss = { bulkNodesToCopy = null }
+            onDismiss = {
+                bulkNodesToCopy = null
+                actionSourceVm = null
+            }
         )
     }
 
     // Single Move Destination Picker
     val targetToMove = nodeToMove
     if (targetToMove != null) {
+        val targetVm = actionSourceVm ?: viewModel
         DestinationPickerDialog(
-            storageProvider = viewModel.storageProvider,
+            storageProvider = targetVm.storageProvider,
             title = stringResource(R.string.action_move_to_ellipsis),
             confirmButtonText = stringResource(R.string.action_move_here),
             excludedPaths = if (targetToMove.isDirectory) setOf(targetToMove.path) else emptySet(),
-            favoritesRepository = viewModel.favoritesRepository,
-            recentsRepository = viewModel.recentsRepository,
+            favoritesRepository = targetVm.favoritesRepository,
+            recentsRepository = targetVm.recentsRepository,
             lastMoveDestination = lastMoveDestination?.takeIf { it.path != targetToMove.path },
-            destinationHistoryRepository = viewModel.lastDestinationRepository,
+            destinationHistoryRepository = targetVm.lastDestinationRepository,
             onStageForMove = {
                 val toStage = listOf(targetToMove)
                 nodeToMove = null
-                viewModel.stageNodesForMove(toStage)
+                actionSourceVm = null
+                targetVm.stageNodesForMove(toStage)
             },
             onDestinationSelected = { destination, _ ->
                 nodeToMove = null
+                actionSourceVm = null
                 activeOperationTitle = "Moving Files"
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                viewModel.startMove(
+                targetVm.startMove(
                     sources = listOf(targetToMove),
                     destination = destination,
                     hasPermission = hasPermission
                 )
             },
-            onDismiss = { nodeToMove = null }
+            onDismiss = {
+                nodeToMove = null
+                actionSourceVm = null
+            }
         )
     }
 
     // Bulk Move Destination Picker
     val targetBulkMove = bulkNodesToMove
     if (targetBulkMove != null) {
+        val targetVm = actionSourceVm ?: viewModel
         DestinationPickerDialog(
-            storageProvider = viewModel.storageProvider,
+            storageProvider = targetVm.storageProvider,
             title = stringResource(R.string.browser_move_n_items_to, targetBulkMove.size),
             confirmButtonText = stringResource(R.string.action_move_here),
             excludedPaths = targetBulkMove.filter { it.isDirectory }.map { it.path }.toSet(),
-            favoritesRepository = viewModel.favoritesRepository,
-            recentsRepository = viewModel.recentsRepository,
+            favoritesRepository = targetVm.favoritesRepository,
+            recentsRepository = targetVm.recentsRepository,
             lastMoveDestination = lastMoveDestination?.takeIf { dest ->
                 targetBulkMove.none { it.path == dest.path }
             },
-            destinationHistoryRepository = viewModel.lastDestinationRepository,
+            destinationHistoryRepository = targetVm.lastDestinationRepository,
             onStageForMove = {
                 val toStage = targetBulkMove
                 bulkNodesToMove = null
-                viewModel.stageNodesForMove(toStage)
+                actionSourceVm = null
+                targetVm.stageNodesForMove(toStage)
             },
             onDestinationSelected = { destination, _ ->
                 bulkNodesToMove = null
+                actionSourceVm = null
                 activeOperationTitle = "Moving ${targetBulkMove.size} Items"
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                viewModel.startMove(
+                targetVm.startMove(
                     sources = targetBulkMove,
                     destination = destination,
                     hasPermission = hasPermission
                 )
             },
-            onDismiss = { bulkNodesToMove = null }
+            onDismiss = {
+                bulkNodesToMove = null
+                actionSourceVm = null
+            }
         )
     }
 
     // Rename Dialog
     val targetToRename = nodeToRename
     if (targetToRename != null) {
+        val targetVm = actionSourceVm ?: viewModel
         RenameDialog(
             node = targetToRename,
             onConfirmRename = { newName ->
                 nodeToRename = null
+                actionSourceVm = null
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                viewModel.rename(
+                targetVm.rename(
                     target = targetToRename,
                     newName = newName,
                     hasPermission = hasPermission
                 )
             },
-            onDismiss = { nodeToRename = null }
+            onDismiss = {
+                nodeToRename = null
+                actionSourceVm = null
+            }
         )
     }
 
     // Batch Rename Dialog
     val batchTargets = nodesToBatchRename
     if (batchTargets != null) {
+        val targetVm = actionSourceVm ?: viewModel
         BatchRenameDialog(
             nodes = batchTargets,
             onConfirmBatchRename = { pairs ->
                 nodesToBatchRename = null
+                actionSourceVm = null
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                viewModel.batchRename(pairs, hasPermission)
+                targetVm.batchRename(pairs, hasPermission)
             },
-            onDismiss = { nodesToBatchRename = null }
+            onDismiss = {
+                nodesToBatchRename = null
+                actionSourceVm = null
+            }
         )
     }
 
@@ -1329,38 +1427,48 @@ fun FileBrowserScreen(
     // Single Delete Confirmation Dialog
     val targetToDelete = nodeToDelete
     if (targetToDelete != null) {
+        val targetVm = actionSourceVm ?: viewModel
         DeleteConfirmationDialog(
             node = targetToDelete,
             onConfirmDelete = { permanent ->
                 nodeToDelete = null
+                actionSourceVm = null
                 activeOperationTitle = if (permanent) "Deleting Files" else "Moving to Trash"
-                val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                viewModel.startDelete(
+                val hasPermission = hasDeletePermission(listOf(targetToDelete))
+                targetVm.startDelete(
                     targets = listOf(targetToDelete),
                     hasPermission = hasPermission,
                     permanent = permanent
                 )
             },
-            onDismiss = { nodeToDelete = null }
+            onDismiss = {
+                nodeToDelete = null
+                actionSourceVm = null
+            }
         )
     }
 
     // Bulk Delete Confirmation Dialog
     val targetBulkDelete = bulkNodesToDelete
     if (targetBulkDelete != null) {
+        val targetVm = actionSourceVm ?: viewModel
         BulkDeleteConfirmationDialog(
             selectedNodes = targetBulkDelete,
             onConfirmDelete = { permanent ->
                 bulkNodesToDelete = null
+                actionSourceVm = null
                 activeOperationTitle = if (permanent) "Deleting ${targetBulkDelete.size} Items" else "Moving to Trash"
-                val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                viewModel.startDelete(
+                val hasPermission = hasDeletePermission(targetBulkDelete)
+                targetVm.startDelete(
                     targets = targetBulkDelete,
                     hasPermission = hasPermission,
                     permanent = permanent
                 )
             },
-            onDismiss = { bulkNodesToDelete = null }
+            onDismiss = {
+                bulkNodesToDelete = null
+                actionSourceVm = null
+            }
         )
     }
 
@@ -1592,12 +1700,19 @@ fun FileBrowserScreen(
     }
 
     // Active Operation Progress Dialog (Fallback popup if queue sheet closed)
-    val currentProgress = activeProgress
+    val currentProgress = activeProgress ?: rightActiveProgress
+    val currentOperation = activeOperation ?: rightActiveOperation
     if (currentProgress != null && !showOperationsQueueSheet) {
         OperationProgressDialog(
             progress = currentProgress,
-            title = activeOperation?.title ?: activeOperationTitle,
-            onCancel = { viewModel.cancelActiveOperation() }
+            title = currentOperation?.title ?: activeOperationTitle,
+            onCancel = {
+                if (activeProgress != null) {
+                    viewModel.cancelActiveOperation()
+                } else {
+                    rightViewModel.cancelActiveOperation()
+                }
+            }
         )
     }
 

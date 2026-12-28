@@ -12,10 +12,15 @@ import com.Hrshd1eux.filemanager.core.operations.model.OperationProgress
 import com.Hrshd1eux.filemanager.core.search.model.CategoryFilter
 import com.Hrshd1eux.filemanager.core.storage.model.StorageNode
 import com.Hrshd1eux.filemanager.core.trash.manager.TrashManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -55,6 +60,15 @@ class CategoryViewModel @JvmOverloads constructor(
 
     private val _isOperating = MutableStateFlow(false)
     val isOperating: StateFlow<Boolean> = _isOperating.asStateFlow()
+
+    private val _userMessage = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
+
+    private var activeDeleteJob: Job? = null
+
+    fun cancelActiveOperation() {
+        activeDeleteJob?.cancel()
+    }
 
     // In-place search state
     private val _isSearching = MutableStateFlow(false)
@@ -336,46 +350,133 @@ class CategoryViewModel @JvmOverloads constructor(
 
     fun deleteSelected(permanent: Boolean = true, onDone: (Boolean) -> Unit = {}) {
         val targets = _selectedNodes.value.toList()
-        if (targets.isEmpty()) return
+        if (targets.isEmpty()) {
+            _userMessage.tryEmit("No items selected")
+            onDone(false)
+            return
+        }
 
-        viewModelScope.launch(ioDispatcher) {
-            _isOperating.value = true
-            val success = if (!permanent) {
-                val res = TrashManager.getInstance().moveToTrash(targets)
-                res.isSuccess
-            } else {
-                val result = operationEngine.delete(
-                    targets = targets,
-                    onProgress = { _operationProgress.value = it }
-                )
-                result.isSuccess
+        activeDeleteJob?.cancel()
+        val initialBytes = targets.sumOf { if (it.isDirectory) 0L else it.size.coerceAtLeast(0L) }
+        _isOperating.value = true
+        _operationProgress.value = OperationProgress(
+            totalFiles = targets.size,
+            totalBytes = initialBytes,
+            currentFileName = targets.firstOrNull()?.name.orEmpty()
+        )
+
+        activeDeleteJob = viewModelScope.launch(ioDispatcher) {
+            var success = false
+            try {
+                if (!permanent) {
+                    val res = TrashManager.getInstance().moveToTrash(targets)
+                    if (res.isSuccess) {
+                        success = true
+                        clearSelection()
+                        refresh()
+                        _userMessage.tryEmit("Moved ${targets.size} item(s) to Trash")
+                    } else {
+                        _userMessage.tryEmit(res.exceptionOrNull()?.message ?: "Could not move selected items to Trash")
+                    }
+                } else {
+                    val result = operationEngine.delete(
+                        targets = targets,
+                        onProgress = { _operationProgress.value = it }
+                    )
+                    when (val op = result.getOrNull()) {
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Success -> {
+                            success = true
+                            val deletedCount = if (op.filesProcessed > 0) op.filesProcessed else targets.size
+                            clearSelection()
+                            refresh()
+                            _userMessage.tryEmit("Permanently deleted $deletedCount item(s)")
+                        }
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Cancelled -> {
+                            if (op.filesProcessed > 0) refresh()
+                            _userMessage.tryEmit("Delete cancelled (${op.filesProcessed} item(s) deleted)")
+                        }
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Failure -> {
+                            if (op.filesProcessed > 0) refresh()
+                            _userMessage.tryEmit(op.error.message ?: "Permanent delete failed")
+                        }
+                        null -> {
+                            _userMessage.tryEmit(result.exceptionOrNull()?.message ?: "Permanent delete failed")
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                _userMessage.tryEmit("Delete cancelled")
+                onDone(false)
+                throw e
+            } finally {
+                _isOperating.value = false
+                _operationProgress.value = null
+                activeDeleteJob = null
             }
-            _isOperating.value = false
-            _operationProgress.value = null
-            clearSelection()
-            refresh()
             onDone(success)
         }
     }
 
     fun deleteSingle(node: StorageNode, permanent: Boolean = true, onDone: (Boolean) -> Unit = {}) {
-        viewModelScope.launch(ioDispatcher) {
-            val success = if (!permanent) {
-                TrashManager.getInstance().moveToTrash(node).isSuccess
-            } else {
-                repository.deleteFile(node).isSuccess
-            }
-            if (success) {
-                rawItems = rawItems.filter { it.path != node.path }
-                if (rawItems.isEmpty()) {
-                    _uiState.value = CategoryUiState.Empty(getCategoryEmptyMessage(_category.value))
+        activeDeleteJob?.cancel()
+        _isOperating.value = true
+        _operationProgress.value = OperationProgress(
+            totalFiles = 1,
+            totalBytes = if (node.isDirectory) 0L else node.size.coerceAtLeast(0L),
+            currentFileName = node.name
+        )
+
+        activeDeleteJob = viewModelScope.launch(ioDispatcher) {
+            var success = false
+            var errorMessage: String? = null
+            try {
+                if (!permanent) {
+                    val res = TrashManager.getInstance().moveToTrash(node)
+                    success = res.isSuccess
+                    errorMessage = res.exceptionOrNull()?.message
                 } else {
-                    applySortingAndEmit()
+                    val res = operationEngine.delete(
+                        targets = listOf(node),
+                        onProgress = { _operationProgress.value = it }
+                    )
+                    when (val op = res.getOrNull()) {
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Success -> success = true
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Failure -> {
+                            errorMessage = op.error.message
+                        }
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Cancelled -> {
+                            errorMessage = "Delete cancelled"
+                        }
+                        null -> {
+                            errorMessage = res.exceptionOrNull()?.message
+                        }
+                    }
                 }
-                onDone(true)
-            } else {
+                if (success) {
+                    rawItems = rawItems.filter { it.path != node.path }
+                    if (rawItems.isEmpty()) {
+                        _uiState.value = CategoryUiState.Empty(getCategoryEmptyMessage(_category.value))
+                    } else {
+                        applySortingAndEmit()
+                    }
+                    _userMessage.tryEmit(
+                        if (permanent) "Permanently deleted ${node.name}" else "Moved ${node.name} to Trash"
+                    )
+                } else {
+                    _userMessage.tryEmit(
+                        errorMessage ?: if (permanent) "Could not permanently delete ${node.name}" else "Could not move ${node.name} to Trash"
+                    )
+                }
+            } catch (e: CancellationException) {
+                _userMessage.tryEmit("Delete cancelled")
                 onDone(false)
+                throw e
+            } finally {
+                _isOperating.value = false
+                _operationProgress.value = null
+                activeDeleteJob = null
             }
+            onDone(success)
         }
     }
 

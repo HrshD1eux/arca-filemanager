@@ -93,6 +93,7 @@ import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import com.Hrshd1eux.filemanager.core.storage.util.FileTypeResolver
 import com.Hrshd1eux.filemanager.core.thumbnail.FileThumbnailView
 import com.Hrshd1eux.filemanager.core.trash.model.TrashEntry
+import com.Hrshd1eux.filemanager.feature.browser.components.OperationProgressDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -110,6 +111,7 @@ fun TrashScreen(
     val viewMode by viewModel.viewMode.collectAsStateWithLifecycle()
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
     val isOperating by viewModel.isOperating.collectAsStateWithLifecycle()
+    val operationProgress by viewModel.operationProgress.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val isSelectionMode = selectedIds.isNotEmpty()
@@ -863,6 +865,16 @@ fun TrashScreen(
                 entryToShred = target
             },
             onDismiss = { entryToPreview = null }
+        )
+    }
+
+    // Active Operation Progress Dialog
+    val currentProgress = operationProgress
+    if (isOperating && currentProgress != null) {
+        OperationProgressDialog(
+            progress = currentProgress,
+            title = "Shredding Files",
+            onCancel = { viewModel.cancelActiveOperation() }
         )
     }
 }

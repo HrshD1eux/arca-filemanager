@@ -4,11 +4,14 @@ import android.content.Context
 import android.media.MediaScannerConnection
 import android.os.Environment
 import com.Hrshd1eux.filemanager.ArcaApplication
+import com.Hrshd1eux.filemanager.core.operations.model.OperationProgress
 import com.Hrshd1eux.filemanager.core.storage.model.StorageNode
 import com.Hrshd1eux.filemanager.core.trash.model.TrashEntry
 import com.Hrshd1eux.filemanager.core.trash.shredder.FileShredder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,7 +122,15 @@ class TrashManager(
             val encoded = json.encodeToString(_entries.value)
             val tmp = File(trashDir, "trash_index.json.tmp")
             tmp.writeText(encoded)
-            tmp.renameTo(indexFile)
+            if (!tmp.renameTo(indexFile)) {
+                if (indexFile.exists()) {
+                    indexFile.delete()
+                }
+                if (!tmp.renameTo(indexFile)) {
+                    indexFile.writeText(encoded)
+                    tmp.delete()
+                }
+            }
         }
     }
 
@@ -255,34 +266,100 @@ class TrashManager(
         }
     }
 
-    suspend fun shred(entry: TrashEntry): Result<Unit> = withContext(ioDispatcher) {
+    suspend fun shred(
+        entry: TrashEntry,
+        onBytesProcessed: ((Long) -> Unit)? = null
+    ): Result<Unit> = withContext(ioDispatcher) {
         mutex.withLock {
             runCatching {
+                coroutineContext.ensureActive()
                 val trashedFile = File(entry.trashedPath)
                 if (trashedFile.exists()) {
-                    FileShredder.shred(trashedFile, ioDispatcher).getOrThrow()
+                    FileShredder.shred(trashedFile, ioDispatcher, onBytesProcessed).getOrThrow()
                 }
                 _entries.value = _entries.value.filter { it.id != entry.id }
                 saveIndexLocked()
+            }.also { res ->
+                val err = res.exceptionOrNull()
+                if (err is CancellationException) throw err
             }
         }
     }
 
-    suspend fun emptyTrash(): Result<Int> = withContext(ioDispatcher) {
+    suspend fun emptyTrash(
+        onProgress: ((OperationProgress) -> Unit)? = null
+    ): Result<Int> = withContext(ioDispatcher) {
         mutex.withLock {
             runCatching {
-                var count = 0
                 val current = _entries.value.toList()
+                val totalFiles = current.size
+                val totalBytes = current.sumOf { it.sizeBytes }
+                onProgress?.invoke(
+                    OperationProgress(
+                        bytesProcessed = 0L,
+                        totalBytes = totalBytes,
+                        filesProcessed = 0,
+                        totalFiles = totalFiles,
+                        currentFileName = current.firstOrNull()?.originalName.orEmpty()
+                    )
+                )
+
+                var count = 0
+                var processedBytes = 0L
+                val remaining = _entries.value.toMutableList()
+                var firstError: Throwable? = null
+
                 for (entry in current) {
+                    coroutineContext.ensureActive()
                     val file = File(entry.trashedPath)
-                    if (file.exists()) {
-                        FileShredder.shred(file, ioDispatcher)
+                    var entryBytes = 0L
+                    val shredRes = if (file.exists()) {
+                        FileShredder.shred(file, ioDispatcher) { chunk ->
+                            entryBytes += chunk
+                            val currentBytes = processedBytes + entryBytes.coerceAtMost(entry.sizeBytes)
+                            onProgress?.invoke(
+                                OperationProgress(
+                                    bytesProcessed = currentBytes,
+                                    totalBytes = totalBytes,
+                                    filesProcessed = count,
+                                    totalFiles = totalFiles,
+                                    currentFileName = entry.originalName
+                                )
+                            )
+                        }
+                    } else {
+                        Result.success(Unit)
                     }
-                    count++
+
+                    val err = shredRes.exceptionOrNull()
+                    if (err is CancellationException) throw err
+                    if (shredRes.isSuccess) {
+                        count++
+                        processedBytes += entry.sizeBytes
+                        remaining.removeAll { it.id == entry.id }
+                        onProgress?.invoke(
+                            OperationProgress(
+                                bytesProcessed = processedBytes,
+                                totalBytes = totalBytes,
+                                filesProcessed = count,
+                                totalFiles = totalFiles,
+                                currentFileName = entry.originalName
+                            )
+                        )
+                    } else if (firstError == null) {
+                        firstError = err
+                    }
                 }
-                _entries.value = emptyList()
+
+                _entries.value = remaining
                 saveIndexLocked()
+                if (firstError != null && count == 0 && current.isNotEmpty()) {
+                    throw firstError
+                }
                 count
+            }.also { res ->
+                val err = res.exceptionOrNull()
+                if (err is CancellationException) throw err
             }
         }
     }

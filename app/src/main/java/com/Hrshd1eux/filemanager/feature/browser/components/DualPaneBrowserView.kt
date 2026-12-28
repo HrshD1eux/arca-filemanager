@@ -85,6 +85,12 @@ fun DualPaneBrowserView(
     onNavigateToArchiveViewer: (String, String) -> Unit,
     activePane: PaneSide = PaneSide.LEFT,
     onActivePaneChange: (PaneSide) -> Unit = {},
+    onCopyClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onMoveClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onRenameClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onDeleteClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onShareClick: (StorageNode) -> Unit = {},
+    onInfoClick: (StorageNode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -258,6 +264,12 @@ fun DualPaneBrowserView(
                 onFocus = { onActivePaneChange(PaneSide.LEFT) },
                 onNewFolder = { showCreateFolderForPane = PaneSide.LEFT },
                 onNavigateToArchiveViewer = onNavigateToArchiveViewer,
+                onCopyClick = { onCopyClick(leftViewModel, it) },
+                onMoveClick = { onMoveClick(leftViewModel, it) },
+                onRenameClick = { onRenameClick(leftViewModel, it) },
+                onDeleteClick = { onDeleteClick(leftViewModel, it) },
+                onShareClick = onShareClick,
+                onInfoClick = onInfoClick,
                 onDropFromOther = { payload ->
                     if (leftSuccess != null) {
                         val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
@@ -289,6 +301,12 @@ fun DualPaneBrowserView(
                 onFocus = { onActivePaneChange(PaneSide.RIGHT) },
                 onNewFolder = { showCreateFolderForPane = PaneSide.RIGHT },
                 onNavigateToArchiveViewer = onNavigateToArchiveViewer,
+                onCopyClick = { onCopyClick(rightViewModel, it) },
+                onMoveClick = { onMoveClick(rightViewModel, it) },
+                onRenameClick = { onRenameClick(rightViewModel, it) },
+                onDeleteClick = { onDeleteClick(rightViewModel, it) },
+                onShareClick = onShareClick,
+                onInfoClick = onInfoClick,
                 onDropFromOther = { payload ->
                     if (rightSuccess != null) {
                         val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
@@ -370,6 +388,12 @@ private fun SinglePaneColumn(
     onFocus: () -> Unit,
     onNewFolder: () -> Unit,
     onNavigateToArchiveViewer: (String, String) -> Unit,
+    onCopyClick: (StorageNode) -> Unit,
+    onMoveClick: (StorageNode) -> Unit,
+    onRenameClick: (StorageNode) -> Unit,
+    onDeleteClick: (StorageNode) -> Unit,
+    onShareClick: (StorageNode) -> Unit,
+    onInfoClick: (StorageNode) -> Unit,
     onDropFromOther: (DragDropPayload) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -504,13 +528,13 @@ private fun SinglePaneColumn(
                                     onFocus()
                                     viewModel.toggleSelection(node.id)
                                 },
-                                onToggleFavorite = {},
-                                onCopyClick = {},
-                                onMoveClick = {},
-                                onRenameClick = {},
-                                onDeleteClick = {},
-                                onShareClick = {},
-                                onInfoClick = {}
+                                onToggleFavorite = { viewModel.toggleFavorite(node) },
+                                onCopyClick = { onCopyClick(node) },
+                                onMoveClick = { onMoveClick(node) },
+                                onRenameClick = { onRenameClick(node) },
+                                onDeleteClick = { onDeleteClick(node) },
+                                onShareClick = { onShareClick(node) },
+                                onInfoClick = { onInfoClick(node) }
                             )
                         }
                     }

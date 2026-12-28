@@ -128,7 +128,7 @@ class FileBrowserViewModel @JvmOverloads constructor(
     val showHiddenFiles: StateFlow<Boolean> = displayPreferencesRepository.showHiddenFiles
     val favorites: StateFlow<List<FavoriteItem>> = favoritesRepository.favorites
 
-    private val _userMessage = MutableSharedFlow<String>()
+    private val _userMessage = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
 
     private val rootNode: StorageNode = storageProvider.getRootNode()
@@ -693,6 +693,10 @@ class FileBrowserViewModel @JvmOverloads constructor(
         hasPermission: Boolean,
         permanent: Boolean = true
     ) {
+        if (targets.isEmpty()) {
+            _userMessage.tryEmit("Nothing selected to delete.")
+            return
+        }
         if (!hasPermission) {
             _uiState.value = BrowserUiState.PermissionRequired()
             return
@@ -716,8 +720,17 @@ class FileBrowserViewModel @JvmOverloads constructor(
                     targets = targets,
                     onProgress = onProgress
                 )
-                val opResult = result.getOrThrow()
-                _userMessage.emit("Deleted ${opResult.filesProcessed} items.")
+                when (val opResult = result.getOrThrow()) {
+                    is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Success -> {
+                        _userMessage.emit("Deleted ${opResult.filesProcessed} items.")
+                    }
+                    is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Cancelled -> {
+                        _userMessage.emit("Delete cancelled (${opResult.filesProcessed} deleted).")
+                    }
+                    is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Failure -> {
+                        throw opResult.error
+                    }
+                }
             }
         }
     }

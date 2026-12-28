@@ -47,7 +47,7 @@ class LargeFilesViewModel @JvmOverloads constructor(
     private val _activeProgress = MutableStateFlow<OperationProgress?>(null)
     val activeProgress: StateFlow<OperationProgress?> = _activeProgress.asStateFlow()
 
-    private val _userMessage = MutableSharedFlow<String>()
+    private val _userMessage = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
 
     private var currentRootPath: String? = null
@@ -104,7 +104,11 @@ class LargeFilesViewModel @JvmOverloads constructor(
         if (toDelete.isEmpty()) return
 
         viewModelScope.launch {
-            _activeProgress.value = OperationProgress(totalFiles = toDelete.size)
+            _activeProgress.value = OperationProgress(
+                totalFiles = toDelete.size,
+                totalBytes = toDelete.sumOf { if (it.isDirectory) 0L else it.size.coerceAtLeast(0L) },
+                currentFileName = toDelete.firstOrNull()?.name.orEmpty()
+            )
             if (!permanent) {
                 val result = TrashManager.getInstance().moveToTrash(toDelete)
                 _activeProgress.value = null
@@ -121,10 +125,23 @@ class LargeFilesViewModel @JvmOverloads constructor(
                     onProgress = { _activeProgress.value = it }
                 )
                 _activeProgress.value = null
-                result.onSuccess {
-                    clearSelection()
-                    _userMessage.emit("Permanently deleted ${toDelete.size} large files")
-                    scanFiles()
+                result.onSuccess { opResult ->
+                    when (opResult) {
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Success -> {
+                            clearSelection()
+                            val count = if (opResult.filesProcessed > 0) opResult.filesProcessed else toDelete.size
+                            _userMessage.emit("Permanently deleted $count large files")
+                            scanFiles()
+                        }
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Failure -> {
+                            if (opResult.filesProcessed > 0) scanFiles()
+                            _userMessage.emit("Error: ${opResult.error.localizedMessage ?: "Deletion failed"}")
+                        }
+                        is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Cancelled -> {
+                            if (opResult.filesProcessed > 0) scanFiles()
+                            _userMessage.emit("Deletion cancelled (${opResult.filesProcessed} deleted)")
+                        }
+                    }
                 }.onFailure { error ->
                     _userMessage.emit("Error: ${error.localizedMessage ?: "Deletion failed"}")
                 }
