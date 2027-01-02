@@ -90,29 +90,30 @@ object VaultStealthSecurity {
     }
 
     /**
+     * Strict decryption returning [Result] so tampering, truncation, or wrong salt fails explicitly
+     * instead of silently falling back to [DEFAULT_TRIGGER_CODE].
+     */
+    fun decryptCodeStrict(encryptedPayload: String, saltHex: String): Result<String> = runCatching {
+        require(encryptedPayload.isNotBlank() && saltHex.isNotBlank()) { "Missing stealth payload or salt" }
+        val parts = encryptedPayload.split(":")
+        require(parts.size == 2) { "Malformed stealth payload format" }
+        val iv = hexToBytes(parts[0])
+        val ciphertextWithTag = hexToBytes(parts[1])
+        val salt = hexToBytes(saltHex)
+        val key = deriveKey(salt)
+
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val spec = GCMParameterSpec(AES_GCM_TAG_LENGTH, iv)
+        cipher.init(Cipher.DECRYPT_MODE, key, spec)
+        val plaintext = cipher.doFinal(ciphertextWithTag)
+        String(plaintext, Charsets.UTF_8)
+    }
+
+    /**
      * Decrypts the code using AES-256-GCM to display in the settings dialog when the vault is unlocked.
      */
     fun decryptCode(encryptedPayload: String, saltHex: String): String {
-        if (encryptedPayload.isBlank() || saltHex.isBlank()) {
-            return DEFAULT_TRIGGER_CODE
-        }
-
-        return try {
-            val parts = encryptedPayload.split(":")
-            if (parts.size != 2) return DEFAULT_TRIGGER_CODE
-            val iv = hexToBytes(parts[0])
-            val ciphertextWithTag = hexToBytes(parts[1])
-            val salt = hexToBytes(saltHex)
-            val key = deriveKey(salt)
-
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val spec = GCMParameterSpec(AES_GCM_TAG_LENGTH, iv)
-            cipher.init(Cipher.DECRYPT_MODE, key, spec)
-            val plaintext = cipher.doFinal(ciphertextWithTag)
-            String(plaintext, Charsets.UTF_8)
-        } catch (_: Exception) {
-            DEFAULT_TRIGGER_CODE
-        }
+        return decryptCodeStrict(encryptedPayload, saltHex).getOrDefault(DEFAULT_TRIGGER_CODE)
     }
 
     private fun deriveKey(salt: ByteArray): SecretKeySpec {

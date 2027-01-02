@@ -61,6 +61,10 @@ object ArchiveSafetyGuard {
      * Prevents Zip-Slip, absolute path escaping, and symlink breakout.
      */
     fun resolveAndValidateTarget(entryName: String, destinationDir: File): File {
+        val rawNormalized = entryName.replace('\\', '/')
+        if (rawNormalized.startsWith("/") || rawNormalized.contains(':') || File(rawNormalized).isAbsolute) {
+            throw PathTraversalException(entryName, rawNormalized)
+        }
         val cleanName = sanitizeAndValidateEntryName(entryName)
         if (cleanName.contains(':') || File(cleanName).isAbsolute) {
             throw PathTraversalException(entryName, cleanName)
@@ -88,7 +92,7 @@ object ArchiveSafetyGuard {
         var currentParent: File? = targetCanonical.parentFile
         while (currentParent != null && currentParent.exists() && currentParent != destCanonical) {
             val parentCanonical = currentParent.canonicalPath
-            if (!parentCanonical.startsWith(destCanonicalPath)) {
+            if (parentCanonical != destCanonicalPath && !parentCanonical.startsWith(destCanonicalPath + File.separator)) {
                 throw SymlinkAbuseException(entryName, parentCanonical)
             }
             currentParent = currentParent.parentFile

@@ -5,6 +5,7 @@ import android.security.keystore.KeyProperties
 import com.Hrshd1eux.filemanager.core.crypto.aead.AeadCipherEngine
 import com.Hrshd1eux.filemanager.core.crypto.aead.EncryptedPayload
 import java.security.KeyStore
+import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -45,6 +46,8 @@ class AndroidKeyStoreManager(
 
     /**
      * Encrypts plaintext bytes using the master key from Android Keystore.
+     * Lets Android Keystore generate the randomized GCM IV directly (caller-provided IVs
+     * are rejected when randomizedEncryptionRequired is enabled).
      */
     fun encryptWithMasterKey(
         alias: String,
@@ -52,7 +55,13 @@ class AndroidKeyStoreManager(
         associatedData: ByteArray? = null
     ): EncryptedPayload {
         val masterKey = getOrCreateMasterKey(alias)
-        return aeadEngine.encryptPayload(plaintext, masterKey, associatedData)
+        val cipher = Cipher.getInstance(AES_GCM_ALGORITHM)
+        cipher.init(Cipher.ENCRYPT_MODE, masterKey)
+        associatedData?.let { cipher.updateAAD(it) }
+        val ciphertext = cipher.doFinal(plaintext)
+        val generatedIv = cipher.iv
+            ?: throw IllegalStateException("AndroidKeyStore failed to generate GCM IV")
+        return EncryptedPayload(iv = generatedIv, ciphertextWithTag = ciphertext)
     }
 
     /**
@@ -86,5 +95,6 @@ class AndroidKeyStoreManager(
     companion object {
         const val ANDROID_KEYSTORE_PROVIDER = "AndroidKeyStore"
         const val KEY_SIZE_BITS = 256
+        private const val AES_GCM_ALGORITHM = "AES/GCM/NoPadding"
     }
 }

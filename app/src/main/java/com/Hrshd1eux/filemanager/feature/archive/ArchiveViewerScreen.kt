@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Unarchive
@@ -57,13 +61,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +95,7 @@ import com.Hrshd1eux.filemanager.core.designsystem.ZipOrange
 import com.Hrshd1eux.filemanager.core.operations.model.ConflictResolution
 import com.Hrshd1eux.filemanager.core.storage.provider.LocalFileSystemProvider
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
+import com.Hrshd1eux.filemanager.core.storage.util.FileTypeResolver
 import com.Hrshd1eux.filemanager.core.storage.model.StorageNode
 import com.Hrshd1eux.filemanager.feature.archive.components.ArchiveAddItemsDialog
 import com.Hrshd1eux.filemanager.feature.archive.components.ArchivePropertiesSheet
@@ -118,8 +126,10 @@ fun ArchiveViewerScreen(
     val activeProgress by viewModel.activeProgress.collectAsStateWithLifecycle()
     val testReport by viewModel.testReport.collectAsStateWithLifecycle()
     val archiveProperties by viewModel.archiveProperties.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var isSearchVisible by remember { mutableStateOf(false) }
     var showExtractOptionsSheet by remember { mutableStateOf(false) }
     var showExtractCustomPicker by remember { mutableStateOf(false) }
     var activeConflictResolution by remember { mutableStateOf(ConflictResolution.RENAME_AUTO) }
@@ -134,9 +144,20 @@ fun ArchiveViewerScreen(
         viewModel.loadArchive(archivePath)
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel) {
         viewModel.userMessage.collect { message ->
-            snackbarHostState.showSnackbar(message)
+            val extractedPath = viewModel.consumeLastExtractedPath()
+            if (extractedPath != null) {
+                val res = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = "Open Folder"
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    onNavigateToDirectory(extractedPath)
+                }
+            } else {
+                snackbarHostState.showSnackbar(message)
+            }
         }
     }
 
@@ -248,7 +269,10 @@ fun ArchiveViewerScreen(
                     },
                     navigationIcon = {
                         IconButton(onClick = {
-                            if (!viewModel.navigateUp()) {
+                            if (isSearchVisible) {
+                                isSearchVisible = false
+                                viewModel.setSearchQuery("")
+                            } else if (!viewModel.navigateUp()) {
                                 onNavigateBack()
                             }
                         }) {
@@ -256,6 +280,23 @@ fun ArchiveViewerScreen(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back"
                             )
+                        }
+                    },
+                    actions = {
+                        if (uiState is ArchiveViewerUiState.Success) {
+                            IconButton(onClick = {
+                                if (isSearchVisible) {
+                                    isSearchVisible = false
+                                    viewModel.setSearchQuery("")
+                                } else {
+                                    isSearchVisible = true
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = if (isSearchVisible) Icons.Default.Close else Icons.Default.Search,
+                                    contentDescription = if (isSearchVisible) "Close Search" else "Search Archive"
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -311,7 +352,7 @@ fun ArchiveViewerScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
-                            val folderName = File(archivePath).nameWithoutExtension
+                            val folderName = FileTypeResolver.stripArchiveExtension(File(archivePath).name)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -331,7 +372,9 @@ fun ArchiveViewerScreen(
                                             }
                                         )
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Icon(Icons.Default.Unarchive, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -347,6 +390,7 @@ fun ArchiveViewerScreen(
                                 IconButton(
                                     onClick = { showExtractOptionsSheet = true },
                                     modifier = Modifier
+                                        .size(48.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
                                 ) {
@@ -481,6 +525,26 @@ fun ArchiveViewerScreen(
                     }
                 }
                 is ArchiveViewerUiState.Success -> {
+                    if (isSearchVisible) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { viewModel.setSearchQuery(it) },
+                            placeholder = { Text("Search inside archive...") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
                     // Archive Summary Header Banner
                     Card(
                         modifier = Modifier
@@ -613,7 +677,11 @@ fun ArchiveViewerScreen(
                                             viewModel.toggleSelection(entry.path)
                                         }
                                     },
-                                    onToggleSelection = { viewModel.toggleSelection(entry.path) }
+                                    onToggleSelection = { viewModel.toggleSelection(entry.path) },
+                                    onQuickExtractClick = {
+                                        viewModel.selectSingleEntry(entry.path)
+                                        showExtractOptionsSheet = true
+                                    }
                                 )
                             }
                         }
@@ -633,7 +701,7 @@ fun ArchiveViewerScreen(
             onExtractToSubfolder = { resolution, verifyIntegrity ->
                 showExtractOptionsSheet = false
                 val parentDir = File(archivePath).parentFile ?: File("/storage/emulated/0")
-                val folderName = File(archivePath).nameWithoutExtension
+                val folderName = FileTypeResolver.stripArchiveExtension(File(archivePath).name)
                 val extractDir = viewModel.resolveDefaultExtractDestination(parentDir, folderName)
                 val openTargetDir = File(parentDir, folderName)
                 viewModel.extractAll(
@@ -699,7 +767,7 @@ fun ArchiveViewerScreen(
                     )
                 } else {
                     val parentDest = File(destNode.path)
-                    val folderName = File(archivePath).nameWithoutExtension
+                    val folderName = FileTypeResolver.stripArchiveExtension(File(archivePath).name)
                     val extractTargetDir = viewModel.resolveDefaultExtractDestination(parentDest, folderName)
                     val openTargetDir = File(parentDest, folderName)
                     viewModel.extractAll(
@@ -727,6 +795,11 @@ fun ArchiveViewerScreen(
 
         AlertDialog(
             onDismissRequest = { showBatchPropertiesDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 480.dp),
             title = {
                 Text(
                     if (selectedEntries.size == 1) "Archive Item Properties" else "Selected Items Properties",
@@ -836,6 +909,7 @@ private fun ArchiveEntryRow(
     isSelectionMode: Boolean,
     onClick: () -> Unit,
     onToggleSelection: () -> Unit,
+    onQuickExtractClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -926,6 +1000,20 @@ private fun ArchiveEntryRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (!isSelectionMode) {
+                IconButton(
+                    onClick = onQuickExtractClick,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Unarchive,
+                        contentDescription = "Extract item",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             if (entry.isDirectory) {

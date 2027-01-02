@@ -250,9 +250,10 @@ fun InstalledAppsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (!uiState.isLoading && uiState.report.totalAppCount > 0) {
+                                val count = uiState.report.totalAppCount
                                 val totalFormatted = FileFormatter.formatFileSize(uiState.report.totalMeasurableBytes)
                                 Text(
-                                    text = "${uiState.report.totalAppCount} apps • $totalFormatted",
+                                    text = "$count ${if (count == 1) "app" else "apps"} • $totalFormatted",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

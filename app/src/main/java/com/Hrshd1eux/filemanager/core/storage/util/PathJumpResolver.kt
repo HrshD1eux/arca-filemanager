@@ -107,11 +107,11 @@ object PathJumpResolver {
     }
 
     fun isProtectedVaultPath(normalizedPath: String): Boolean {
-        val forward = normalizedPath.replace('\\', '/')
-        return forward.contains("/vault/", ignoreCase = true) ||
-            forward.endsWith("/vault", ignoreCase = true) ||
-            forward.contains("/.vault/", ignoreCase = true) ||
-            forward.endsWith("/.vault", ignoreCase = true)
+        val segments = normalizedPath.replace('\\', '/')
+            .split('/')
+            .filter { it.isNotEmpty() }
+            .map { it.lowercase() }
+        return segments.any { it == "vault" || it == ".vault" || it == ".arca_vault" }
     }
 
     fun resolve(

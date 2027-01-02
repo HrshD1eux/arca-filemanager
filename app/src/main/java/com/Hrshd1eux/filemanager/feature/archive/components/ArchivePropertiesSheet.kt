@@ -281,13 +281,13 @@ fun ArchivePropertiesSheet(
             ArchivePropertyRow(
                 icon = Icons.AutoMirrored.Filled.InsertDriveFile,
                 label = "Total Files",
-                value = "${properties.totalFiles} files"
+                value = "${properties.totalFiles} ${if (properties.totalFiles == 1) "file" else "files"}"
             )
 
             ArchivePropertyRow(
                 icon = Icons.Default.Folder,
                 label = "Total Folders",
-                value = "${properties.totalFolders} folders"
+                value = "${properties.totalFolders} ${if (properties.totalFolders == 1) "folder" else "folders"}"
             )
 
             ArchivePropertyRow(

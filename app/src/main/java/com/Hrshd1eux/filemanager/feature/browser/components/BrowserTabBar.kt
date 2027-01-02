@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,46 +89,52 @@ fun BrowserTabBar(
                     modifier = Modifier
                         .alpha(if (tab.isAvailable) 1f else 0.5f)
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onTabSelected(tab) }
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 10.dp, end = if (tab.isClosable && tabs.size > 1) 4.dp else 10.dp, top = 6.dp, bottom = 6.dp),
+                        modifier = Modifier.padding(end = if (tab.isClosable && tabs.size > 1) 4.dp else 0.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (isActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tab.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isActive) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier
+                                .clickable { onTabSelected(tab) }
+                                .sizeIn(minHeight = 48.dp)
+                                .padding(start = 10.dp, end = if (tab.isClosable && tabs.size > 1) 4.dp else 10.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = tab.title,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
                         if (tab.isClosable && tabs.size > 1) {
-                            Spacer(modifier = Modifier.width(4.dp))
                             IconButton(
                                 onClick = { onTabClosed(tab) },
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Close  tab",
-                                    modifier = Modifier.size(12.dp),
+                                    contentDescription = "Close tab",
+                                    modifier = Modifier.size(14.dp),
                                     tint = if (isActive) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {

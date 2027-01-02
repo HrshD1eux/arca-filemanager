@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.security.SecureRandom
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
@@ -35,6 +36,12 @@ object FileShredder {
     ): Result<Unit> = withContext(dispatcher) {
         runCatching {
             coroutineContext.ensureActive()
+            val path = file.toPath()
+            if (Files.isSymbolicLink(path)) {
+                // Never follow symlinks: unlink only the symlink entry itself.
+                Files.deleteIfExists(path)
+                return@runCatching
+            }
             if (!file.exists()) return@runCatching
 
             if (file.isDirectory) {
@@ -51,6 +58,11 @@ object FileShredder {
         coroutineContext: CoroutineContext
     ) {
         coroutineContext.ensureActive()
+        val path = file.toPath()
+        if (Files.isSymbolicLink(path)) {
+            Files.deleteIfExists(path)
+            return
+        }
         if (!file.canWrite()) {
             runCatching { file.setWritable(true) }
         }
@@ -130,11 +142,19 @@ object FileShredder {
         coroutineContext: CoroutineContext
     ) {
         coroutineContext.ensureActive()
+        val dirPath = dir.toPath()
+        if (Files.isSymbolicLink(dirPath)) {
+            Files.deleteIfExists(dirPath)
+            return
+        }
         val children = dir.listFiles()
         if (children != null) {
             for (child in children) {
                 coroutineContext.ensureActive()
-                if (child.isDirectory) {
+                val childPath = child.toPath()
+                if (Files.isSymbolicLink(childPath)) {
+                    Files.deleteIfExists(childPath)
+                } else if (child.isDirectory) {
                     shredDirectoryInternal(child, onBytesProcessed, coroutineContext)
                 } else {
                     shredFileInternal(child, onBytesProcessed, coroutineContext)

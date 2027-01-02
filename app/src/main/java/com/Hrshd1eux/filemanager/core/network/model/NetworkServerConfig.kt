@@ -42,7 +42,7 @@ data class NetworkServerConfig(
      * Validates connection parameters.
      * @throws IllegalArgumentException if configuration is malformed or violates protocol rules.
      */
-    fun validate() {
+    fun validate(requireRuntimeSecrets: Boolean = true) {
         require(host.isNotBlank()) { "Server hostname or IP address cannot be blank." }
         require(effectivePort in 1..65535) { "Port number must be between 1 and 65535. Given: $effectivePort" }
         require(protocol.supportedAuthTypes.contains(authType)) {
@@ -54,13 +54,17 @@ data class NetworkServerConfig(
                 require(!username.isNullOrBlank()) { "Username is required for password authentication." }
             }
             NetworkAuthType.KEY_PAIR -> {
-                require(!privateKey.isNullOrBlank()) { "Private key is required for SSH Key authentication." }
+                if (requireRuntimeSecrets) {
+                    require(!privateKey.isNullOrBlank()) { "Private key is required for SSH Key authentication." }
+                }
             }
             NetworkAuthType.DOMAIN_NTLM -> {
                 require(!username.isNullOrBlank()) { "Username is required for domain authentication." }
             }
             NetworkAuthType.TOKEN -> {
-                require(!password.isNullOrBlank()) { "Token value is required for token authentication." }
+                if (requireRuntimeSecrets) {
+                    require(!password.isNullOrBlank()) { "Token value is required for token authentication." }
+                }
             }
             NetworkAuthType.ANONYMOUS, NetworkAuthType.CERTIFICATE -> {
                 // No username required

@@ -369,19 +369,26 @@ class TrashManager(
             runCatching {
                 val cutoff = System.currentTimeMillis() - (retentionDays * 86_400_000L)
                 val expired = _entries.value.filter { it.trashedTimestampMillis < cutoff }
-                var count = 0
+                val purgedIds = mutableSetOf<String>()
                 for (entry in expired) {
                     val file = File(entry.trashedPath)
-                    if (file.exists()) {
-                        FileShredder.shred(file, ioDispatcher)
+                    val shredSucceeded = if (file.exists()) {
+                        val shredRes = FileShredder.shred(file, ioDispatcher)
+                        val err = shredRes.exceptionOrNull()
+                        if (err is CancellationException) throw err
+                        shredRes.isSuccess
+                    } else {
+                        true
                     }
-                    count++
+                    if (shredSucceeded) {
+                        purgedIds += entry.id
+                    }
                 }
-                if (count > 0) {
-                    _entries.value = _entries.value.filter { it.trashedTimestampMillis >= cutoff }
+                if (purgedIds.isNotEmpty()) {
+                    _entries.value = _entries.value.filterNot { it.id in purgedIds }
                     saveIndexLocked()
                 }
-                count
+                purgedIds.size
             }
         }
     }

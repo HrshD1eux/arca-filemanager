@@ -93,6 +93,7 @@ fun DestinationPickerDialog(
     title: String = "Select Destination",
     confirmButtonText: String = "Copy Here",
     excludedPaths: Set<String> = emptySet(),
+    sourceParentPaths: Set<String> = emptySet(),
     favoritesRepository: FavoritesRepository? = null,
     recentsRepository: RecentsRepository? = null,
     lastMoveDestination: StorageNode? = null,
@@ -312,8 +313,8 @@ fun DestinationPickerDialog(
                                         Button(
                                             onClick = { onDestinationSelected(lastMoveDestination, verifyIntegrity) },
                                             shape = RoundedCornerShape(8.dp),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.heightIn(min = 32.dp)
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.action_move_here),
@@ -507,6 +508,24 @@ fun DestinationPickerDialog(
                     }
                 }
 
+                val currentTarget = currentDir
+                val isSameParentForMove = confirmButtonText.contains("Move", ignoreCase = true) &&
+                    currentTarget != null &&
+                    sourceParentPaths.isNotEmpty() &&
+                    sourceParentPaths.any { parentPath ->
+                        val canonParent = runCatching { File(parentPath).canonicalPath }.getOrDefault(parentPath)
+                        val canonTarget = runCatching { File(currentTarget.path).canonicalPath }.getOrDefault(currentTarget.path)
+                        canonParent == canonTarget
+                    }
+                if (isSameParentForMove) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Selected items are already in this folder",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 // Verification Switch (for copy / extract operations)
                 if (confirmButtonText.contains("Copy", ignoreCase = true) || confirmButtonText.contains("Extract", ignoreCase = true)) {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -541,7 +560,15 @@ fun DestinationPickerDialog(
             }
         },
         confirmButton = {
-            val isEnabled = currentDir != null && !excludedPaths.contains(currentDir!!.path)
+            val isSameParentForMove = confirmButtonText.contains("Move", ignoreCase = true) &&
+                currentDir != null &&
+                sourceParentPaths.isNotEmpty() &&
+                sourceParentPaths.any { parentPath ->
+                    val canonParent = runCatching { File(parentPath).canonicalPath }.getOrDefault(parentPath)
+                    val canonTarget = runCatching { File(currentDir!!.path).canonicalPath }.getOrDefault(currentDir!!.path)
+                    canonParent == canonTarget
+                }
+            val isEnabled = currentDir != null && !excludedPaths.contains(currentDir!!.path) && !isSameParentForMove
             Button(
                 onClick = {
                     currentDir?.let { onDestinationSelected(it, verifyIntegrity) }
@@ -662,6 +689,7 @@ private fun SmartDestinationCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(enabled = item.isAvailable, onClick = onNavigateInto),
         shape = RoundedCornerShape(10.dp),
@@ -738,8 +766,8 @@ private fun SmartDestinationCard(
                     OutlinedButton(
                         onClick = onPickImmediately,
                         shape = RoundedCornerShape(6.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp)
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(stringResource(R.string.dest_picker_select_btn), style = MaterialTheme.typography.labelSmall, fontSize = 10.sp)
                     }

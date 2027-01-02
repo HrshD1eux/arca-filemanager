@@ -119,6 +119,10 @@ jobs:
             echo "Release keystore generated successfully."
           fi
 
+      - name: Run Test Coverage Audit
+        shell: pwsh
+        run: ./scripts/audit_test_coverage.ps1
+
       - name: Run Unit Tests
         env:
           VERSION_NAME: ${{ steps.versioning.outputs.version_name }}

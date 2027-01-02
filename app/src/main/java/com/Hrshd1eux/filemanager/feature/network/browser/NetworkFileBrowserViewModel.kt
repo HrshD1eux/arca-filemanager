@@ -163,6 +163,8 @@ class NetworkFileBrowserViewModel(
         }
     }
 
+    private var loadDirectoryJob: kotlinx.coroutines.Job? = null
+
     fun loadDirectory(path: String) {
         val bridge = activeBridge
         val provider = activeProvider
@@ -174,18 +176,20 @@ class NetworkFileBrowserViewModel(
         }
 
         clearSelection()
-        currentRemotePath = normalizePath(path)
+        val targetPath = normalizePath(path)
+        currentRemotePath = targetPath
 
-        viewModelScope.launch {
-            _uiState.value = NetworkBrowserUiState.Loading("Loading remote directory: $currentRemotePath")
+        loadDirectoryJob?.cancel()
+        loadDirectoryJob = viewModelScope.launch {
+            _uiState.value = NetworkBrowserUiState.Loading("Loading remote directory: $targetPath")
             withContext(ioDispatcher) {
-                val listResult = bridge.listChildren(currentRemotePath)
+                val listResult = bridge.listChildren(targetPath)
                 listResult.onSuccess { items ->
                     rawDirectoryItems = items
                     updateSuccessState()
                 }.onFailure { ex ->
                     _uiState.value = NetworkBrowserUiState.Error(
-                        message = "Failed to list directory '$currentRemotePath': ${ex.localizedMessage}",
+                        message = "Failed to list directory '$targetPath': ${ex.localizedMessage}",
                         canRetry = true
                     )
                 }

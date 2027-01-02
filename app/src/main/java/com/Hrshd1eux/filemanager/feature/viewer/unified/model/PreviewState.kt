@@ -2,6 +2,8 @@ package com.Hrshd1eux.filemanager.feature.viewer.unified.model
 
 import android.graphics.Bitmap
 import com.Hrshd1eux.filemanager.feature.viewer.audio.model.AudioMetadata
+import com.Hrshd1eux.filemanager.feature.viewer.unified.loader.PdfPageMetrics
+import com.Hrshd1eux.filemanager.feature.viewer.unified.loader.PdfPageTextLayer
 import com.Hrshd1eux.filemanager.feature.viewer.video.model.VideoMetadata
 import java.io.File
 
@@ -43,7 +45,10 @@ sealed interface PreviewState {
         override val file: File,
         val pageCount: Int,
         val currentPageIndex: Int,
-        val currentPageBitmap: Bitmap?
+        val currentPageBitmap: Bitmap?,
+        val pageMetrics: List<PdfPageMetrics> = emptyList(),
+        val renderedPages: Map<Int, Bitmap> = emptyMap(),
+        val pageTextLayers: Map<Int, PdfPageTextLayer> = emptyMap()
     ) : PreviewState
 
     data class Unsupported(

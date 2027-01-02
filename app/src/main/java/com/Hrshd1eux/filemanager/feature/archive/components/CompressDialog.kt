@@ -1098,7 +1098,9 @@ private fun SplitSizeSelector(
         OutlinedCard(
             onClick = { onDropdownToggle(true) },
             shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
         ) {
             Row(
                 modifier = Modifier

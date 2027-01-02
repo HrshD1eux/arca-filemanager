@@ -48,7 +48,7 @@ class IsoEngine(
                 ArchiveSafetyGuard.validateArchiveHeader(flatList.size)
 
                 for (isoItem in flatList) {
-                    val rawPath = isoItem.getFullFileName('/').trimStart('/').removeSuffix("/")
+                    val rawPath = isoItem.getFullFileName('/').replace('\\', '/').trim('/')
                     if (rawPath.isEmpty()) continue
 
                     val isDir = isoItem.isDirectory
@@ -105,7 +105,7 @@ class IsoEngine(
                 val flatList = reader.convertTreeFilesToFlatList(allFiles)
                 ArchiveSafetyGuard.validateArchiveHeader(flatList.size)
 
-                val fileItems = flatList.filter { !it.isDirectory && it.getFullFileName('/').trimStart('/').removeSuffix("/").isNotEmpty() }
+                val fileItems = flatList.filter { !it.isDirectory && it.getFullFileName('/').replace('\\', '/').trim('/').isNotEmpty() }
                 val totalFilesExpected = if (fileItems.isNotEmpty()) fileItems.size else flatList.size
                 val totalBytesExpected = fileItems.sumOf { it.size.coerceAtLeast(0L) }
                 val tracker = ArchiveProgressTracker(totalBytesExpected, totalFilesExpected, onProgress)
@@ -113,7 +113,7 @@ class IsoEngine(
                 for (isoItem in flatList) {
                     coroutineContext.ensureActive()
 
-                    val rawPath = isoItem.getFullFileName('/').trimStart('/').removeSuffix("/")
+                    val rawPath = isoItem.getFullFileName('/').replace('\\', '/').trim('/')
                     if (rawPath.isEmpty()) continue
 
                     val validatedTarget = ArchiveSafetyGuard.resolveAndValidateTarget(rawPath, destinationDir)
@@ -185,7 +185,7 @@ class IsoEngine(
                 ArchiveSafetyGuard.validateArchiveHeader(flatList.size)
 
                 val matchedItems = flatList.mapNotNull { isoItem ->
-                    val rawPath = isoItem.getFullFileName('/').trimStart('/').removeSuffix("/")
+                    val rawPath = isoItem.getFullFileName('/').replace('\\', '/').trim('/')
                     if (rawPath.isEmpty()) {
                         null
                     } else {

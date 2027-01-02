@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Predictable in-app Audio Playback Controller.
@@ -56,6 +58,8 @@ class AudioPlaybackController(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private var tickerJob: Job? = null
+    private var metadataJob: Job? = null
+    private val playGeneration = AtomicLong(0L)
 
     private val _currentTrack = MutableStateFlow<StorageNode?>(null)
     val currentTrack: StateFlow<StorageNode?> = _currentTrack.asStateFlow()
@@ -157,13 +161,28 @@ class AudioPlaybackController(
         _playbackState.value = AudioPlaybackState.Preparing(track)
 
         stopTicker()
+        metadataJob?.cancel()
+        val generation = playGeneration.incrementAndGet()
 
-        // Extract metadata and artwork
-        val extraction = AudioMetadataExtractor.extract(track.path)
-        _metadata.value = extraction.metadata
-        _artworkBytes.value = extraction.artworkBytes
-        if (extraction.metadata.durationMs > 0L) {
-            _durationMs.value = extraction.metadata.durationMs
+        // Initialize baseline metadata immediately; extract tags off the main thread
+        val trackFile = File(track.path)
+        _metadata.value = AudioMetadata(
+            title = trackFile.nameWithoutExtension.ifBlank { track.name },
+            artist = "Unknown Artist",
+            durationMs = 0L
+        )
+        _artworkBytes.value = null
+        metadataJob = scope.launch {
+            val extraction = withContext(Dispatchers.IO) {
+                AudioMetadataExtractor.extract(track.path)
+            }
+            if (playGeneration.get() == generation && _currentTrack.value?.path == track.path) {
+                _metadata.value = extraction.metadata
+                _artworkBytes.value = extraction.artworkBytes
+                if (extraction.metadata.durationMs > 0L && _durationMs.value <= 0L) {
+                    _durationMs.value = extraction.metadata.durationMs
+                }
+            }
         }
 
         // Request audio focus
@@ -217,7 +236,15 @@ class AudioPlaybackController(
                 seekTo(0L)
                 play()
             }
-            else -> Unit
+            is AudioPlaybackState.Error, AudioPlaybackState.Idle -> {
+                val idx = _currentIndex.value
+                if (idx in _playlist.value.indices) {
+                    playTrackAt(idx)
+                } else {
+                    _currentTrack.value?.let { playTrack(it, _playlist.value.ifEmpty { listOf(it) }) }
+                }
+            }
+            is AudioPlaybackState.Preparing -> Unit
         }
     }
 

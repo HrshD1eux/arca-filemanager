@@ -1,9 +1,12 @@
 package com.Hrshd1eux.filemanager.feature.viewer.audio.util
 
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
+import com.Hrshd1eux.filemanager.ArcaApplication
 import com.Hrshd1eux.filemanager.feature.viewer.audio.model.AudioMetadata
 import java.io.File
+import java.io.FileInputStream
 
 /**
  * Safely extracts ID3/tag metadata and artwork from audio files on Android.
@@ -27,13 +30,29 @@ object AudioMetadataExtractor {
             artworkBytes = null
         )
 
-        if (!file.exists() || !file.canRead()) {
+        val isContentUri = filePath.startsWith("content://", ignoreCase = true)
+        if (!isContentUri && (!file.exists() || !file.canRead())) {
             return fallback
         }
 
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(filePath)
+            if (isContentUri) {
+                val ctx = ArcaApplication.instance
+                if (ctx != null) {
+                    retriever.setDataSource(ctx, Uri.parse(filePath))
+                } else {
+                    retriever.setDataSource(filePath)
+                }
+            } else {
+                try {
+                    FileInputStream(file).use { fis ->
+                        retriever.setDataSource(fis.fd)
+                    }
+                } catch (_: Exception) {
+                    retriever.setDataSource(filePath)
+                }
+            }
 
             val rawTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
             val title = if (!rawTitle.isNullOrBlank()) rawTitle.trim() else defaultTitle

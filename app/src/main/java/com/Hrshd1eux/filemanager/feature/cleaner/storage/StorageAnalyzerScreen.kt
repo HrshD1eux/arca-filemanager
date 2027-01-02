@@ -575,7 +575,7 @@ private fun OverviewTabContent(
                         icon = Icons.Default.CleaningServices,
                         iconTint = MaterialTheme.colorScheme.primary,
                         title = "Large Files",
-                        subtitle = if (analyzerUiState.largeFiles.isNotEmpty()) "${analyzerUiState.largeFiles.size} items" else "Find big files",
+                        subtitle = if (analyzerUiState.largeFiles.isNotEmpty()) "${analyzerUiState.largeFiles.size} ${if (analyzerUiState.largeFiles.size == 1) "item" else "items"}" else "Find big files",
                         onClick = { onSelectTab(StorageAnalyzerTab.LARGE_FILES) }
                     )
                     QuickCleanupTile(
@@ -583,7 +583,7 @@ private fun OverviewTabContent(
                         icon = Icons.Default.ContentCopy,
                         iconTint = FolderYellow,
                         title = "Duplicates",
-                        subtitle = if (analyzerUiState.duplicateResult.groups.isNotEmpty()) "${analyzerUiState.duplicateResult.groups.size} groups" else "Scan copies",
+                        subtitle = if (analyzerUiState.duplicateResult.groups.isNotEmpty()) "${analyzerUiState.duplicateResult.groups.size} ${if (analyzerUiState.duplicateResult.groups.size == 1) "group" else "groups"}" else "Scan copies",
                         onClick = { onSelectTab(StorageAnalyzerTab.DUPLICATES) }
                     )
                 }
@@ -597,7 +597,7 @@ private fun OverviewTabContent(
                         icon = Icons.Default.History,
                         iconTint = MaterialTheme.colorScheme.tertiary,
                         title = "Old Files",
-                        subtitle = if (analyzerUiState.oldFiles.isNotEmpty()) "${analyzerUiState.oldFiles.size} files" else "Untouched files",
+                        subtitle = if (analyzerUiState.oldFiles.isNotEmpty()) "${analyzerUiState.oldFiles.size} ${if (analyzerUiState.oldFiles.size == 1) "file" else "files"}" else "Untouched files",
                         onClick = { onSelectTab(StorageAnalyzerTab.OLD_FILES) }
                     )
                     QuickCleanupTile(
@@ -605,7 +605,7 @@ private fun OverviewTabContent(
                         icon = Icons.Default.FolderOpen,
                         iconTint = ZipOrange,
                         title = "Empty Folders",
-                        subtitle = if (analyzerUiState.emptyFolders.isNotEmpty()) "${analyzerUiState.emptyFolders.size} folders" else "Tidy folders",
+                        subtitle = if (analyzerUiState.emptyFolders.isNotEmpty()) "${analyzerUiState.emptyFolders.size} ${if (analyzerUiState.emptyFolders.size == 1) "folder" else "folders"}" else "Tidy folders",
                         onClick = { onSelectTab(StorageAnalyzerTab.EMPTY_FOLDERS) }
                     )
                 }
@@ -705,7 +705,7 @@ private fun OverviewTabContent(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "${report.userAppCount} user apps installed",
+                                    text = "${report.userAppCount} user ${if (report.userAppCount == 1) "app" else "apps"} installed",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -748,7 +748,7 @@ private fun OverviewTabContent(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "${report.userAppCount} apps",
+                                    text = "${report.userAppCount} ${if (report.userAppCount == 1) "app" else "apps"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -873,7 +873,7 @@ private fun LargeFilesTabContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${uiState.largeFiles.size} items",
+                text = "${uiState.largeFiles.size} ${if (uiState.largeFiles.size == 1) "item" else "items"}",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1088,7 +1088,7 @@ private fun OldFilesTabContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${uiState.oldFiles.size} items",
+                text = "${uiState.oldFiles.size} ${if (uiState.oldFiles.size == 1) "item" else "items"}",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1744,7 +1744,7 @@ private fun CategoryCardTile(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "${categorySize.fileCount} files",
+                    text = "${categorySize.fileCount} ${if (categorySize.fileCount == 1) "file" else "files"}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     maxLines = 1

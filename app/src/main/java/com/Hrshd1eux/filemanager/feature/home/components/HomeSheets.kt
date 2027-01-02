@@ -28,7 +28,7 @@ import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -480,7 +480,7 @@ fun NetworkStatusDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(
-                imageVector = Icons.Default.Language,
+                imageVector = Icons.Default.Lan,
                 contentDescription = null,
                 tint = Color(0xFF00897B),
                 modifier = Modifier.size(32.dp)

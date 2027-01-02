@@ -28,7 +28,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -124,12 +124,6 @@ fun NetworkStorageScreen(
                             contentDescription = "Network Diagnostics"
                         )
                     }
-                    IconButton(onClick = { showAddDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Add Connection"
-                        )
-                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -138,12 +132,14 @@ fun NetworkStorageScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add Connection")
+            if (connections.isNotEmpty()) {
+                FloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add Connection")
+                }
             }
         }
     ) { innerPadding ->
@@ -176,7 +172,7 @@ fun NetworkStorageScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TwoToneIconBadge(
-                            icon = Icons.Default.Wifi,
+                            icon = Icons.Default.WifiTethering,
                             tint = MaterialTheme.colorScheme.primary,
                             size = 38.dp,
                             iconSize = 20.dp,

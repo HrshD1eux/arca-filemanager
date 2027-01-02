@@ -69,6 +69,7 @@ import com.Hrshd1eux.filemanager.core.storage.util.FolderComparisonReport
 import com.Hrshd1eux.filemanager.feature.browser.BrowserUiState
 import com.Hrshd1eux.filemanager.feature.browser.FileBrowserViewModel
 import com.Hrshd1eux.filemanager.feature.browser.model.BreadcrumbItem
+import kotlinx.coroutines.launch
 import java.io.File
 
 enum class PaneSide { LEFT, RIGHT }
@@ -87,10 +88,16 @@ fun DualPaneBrowserView(
     onActivePaneChange: (PaneSide) -> Unit = {},
     onCopyClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
     onMoveClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onCutClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onStageCopyClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onCompressClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onExtractClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
+    onTestArchiveClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
     onRenameClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
     onDeleteClick: (FileBrowserViewModel, StorageNode) -> Unit = { _, _ -> },
     onShareClick: (StorageNode) -> Unit = {},
     onInfoClick: (StorageNode) -> Unit = {},
+    onChecksumClick: (StorageNode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -109,6 +116,22 @@ fun DualPaneBrowserView(
 
     val leftSelectedNodes = leftSuccess?.items?.filter { leftSelectedIds.contains(it.id) } ?: emptyList()
     val rightSelectedNodes = rightSuccess?.items?.filter { rightSelectedIds.contains(it.id) } ?: emptyList()
+
+    // Refresh the opposite pane asynchronously whenever a queued operation completes on either pane
+    LaunchedEffect(leftViewModel, rightViewModel) {
+        launch {
+            leftViewModel.operationCompletedEvents.collect {
+                val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
+                rightViewModel.refresh(hasPerm)
+            }
+        }
+        launch {
+            rightViewModel.operationCompletedEvents.collect {
+                val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
+                leftViewModel.refresh(hasPerm)
+            }
+        }
+    }
 
     // Initialize Right Pane with secondary path if not initialized
     LaunchedEffect(Unit) {
@@ -185,7 +208,6 @@ fun DualPaneBrowserView(
                             onClick = {
                                 val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
                                 leftViewModel.startCopy(leftSelectedNodes, targetNode, hasPermission = hasPerm)
-                                rightViewModel.refresh(hasPerm)
                             },
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -201,7 +223,6 @@ fun DualPaneBrowserView(
                             onClick = {
                                 val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
                                 leftViewModel.startMove(leftSelectedNodes, targetNode, hasPermission = hasPerm)
-                                rightViewModel.refresh(hasPerm)
                             },
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -219,7 +240,6 @@ fun DualPaneBrowserView(
                             onClick = {
                                 val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
                                 rightViewModel.startCopy(rightSelectedNodes, targetNode, hasPermission = hasPerm)
-                                leftViewModel.refresh(hasPerm)
                             },
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -235,7 +255,6 @@ fun DualPaneBrowserView(
                             onClick = {
                                 val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
                                 rightViewModel.startMove(rightSelectedNodes, targetNode, hasPermission = hasPerm)
-                                leftViewModel.refresh(hasPerm)
                             },
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -266,10 +285,16 @@ fun DualPaneBrowserView(
                 onNavigateToArchiveViewer = onNavigateToArchiveViewer,
                 onCopyClick = { onCopyClick(leftViewModel, it) },
                 onMoveClick = { onMoveClick(leftViewModel, it) },
+                onCutClick = { onCutClick(leftViewModel, it) },
+                onStageCopyClick = { onStageCopyClick(leftViewModel, it) },
+                onCompressClick = { onCompressClick(leftViewModel, it) },
+                onExtractClick = { onExtractClick(leftViewModel, it) },
+                onTestArchiveClick = { onTestArchiveClick(leftViewModel, it) },
                 onRenameClick = { onRenameClick(leftViewModel, it) },
                 onDeleteClick = { onDeleteClick(leftViewModel, it) },
                 onShareClick = onShareClick,
                 onInfoClick = onInfoClick,
+                onChecksumClick = onChecksumClick,
                 onDropFromOther = { payload ->
                     if (leftSuccess != null) {
                         val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
@@ -280,7 +305,6 @@ fun DualPaneBrowserView(
                             isDirectory = true
                         )
                         leftViewModel.handleDroppedPayload(payload, currentTarget, hasPerm, context)
-                        rightViewModel.refresh(hasPerm)
                     }
                 },
                 modifier = Modifier
@@ -303,10 +327,16 @@ fun DualPaneBrowserView(
                 onNavigateToArchiveViewer = onNavigateToArchiveViewer,
                 onCopyClick = { onCopyClick(rightViewModel, it) },
                 onMoveClick = { onMoveClick(rightViewModel, it) },
+                onCutClick = { onCutClick(rightViewModel, it) },
+                onStageCopyClick = { onStageCopyClick(rightViewModel, it) },
+                onCompressClick = { onCompressClick(rightViewModel, it) },
+                onExtractClick = { onExtractClick(rightViewModel, it) },
+                onTestArchiveClick = { onTestArchiveClick(rightViewModel, it) },
                 onRenameClick = { onRenameClick(rightViewModel, it) },
                 onDeleteClick = { onDeleteClick(rightViewModel, it) },
                 onShareClick = onShareClick,
                 onInfoClick = onInfoClick,
+                onChecksumClick = onChecksumClick,
                 onDropFromOther = { payload ->
                     if (rightSuccess != null) {
                         val hasPerm = StoragePermissionManager.hasAllFilesAccess(context)
@@ -317,7 +347,6 @@ fun DualPaneBrowserView(
                             isDirectory = true
                         )
                         rightViewModel.handleDroppedPayload(payload, currentTarget, hasPerm, context)
-                        leftViewModel.refresh(hasPerm)
                     }
                 },
                 modifier = Modifier
@@ -348,7 +377,6 @@ fun DualPaneBrowserView(
 
                 if (itemsToSync.isNotEmpty()) {
                     leftViewModel.startCopy(itemsToSync, targetFolder, hasPermission = hasPerm)
-                    rightViewModel.refresh(hasPerm)
                 }
             },
             onDismiss = { comparisonReport = null }
@@ -390,10 +418,16 @@ private fun SinglePaneColumn(
     onNavigateToArchiveViewer: (String, String) -> Unit,
     onCopyClick: (StorageNode) -> Unit,
     onMoveClick: (StorageNode) -> Unit,
+    onCutClick: (StorageNode) -> Unit,
+    onStageCopyClick: (StorageNode) -> Unit,
+    onCompressClick: (StorageNode) -> Unit,
+    onExtractClick: (StorageNode) -> Unit,
+    onTestArchiveClick: (StorageNode) -> Unit,
     onRenameClick: (StorageNode) -> Unit,
     onDeleteClick: (StorageNode) -> Unit,
     onShareClick: (StorageNode) -> Unit,
     onInfoClick: (StorageNode) -> Unit,
+    onChecksumClick: (StorageNode) -> Unit,
     onDropFromOther: (DragDropPayload) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -531,9 +565,15 @@ private fun SinglePaneColumn(
                                 onToggleFavorite = { viewModel.toggleFavorite(node) },
                                 onCopyClick = { onCopyClick(node) },
                                 onMoveClick = { onMoveClick(node) },
+                                onCutClick = { onCutClick(node) },
+                                onStageCopyClick = { onStageCopyClick(node) },
+                                onCompressClick = { onCompressClick(node) },
+                                onExtractClick = { onExtractClick(node) },
+                                onTestArchiveClick = { onTestArchiveClick(node) },
                                 onRenameClick = { onRenameClick(node) },
                                 onDeleteClick = { onDeleteClick(node) },
                                 onShareClick = { onShareClick(node) },
+                                onChecksumClick = { onChecksumClick(node) },
                                 onInfoClick = { onInfoClick(node) }
                             )
                         }

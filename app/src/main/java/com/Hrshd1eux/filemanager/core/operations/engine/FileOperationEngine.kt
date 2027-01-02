@@ -28,6 +28,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
@@ -89,19 +90,34 @@ class FileOperationEngine(
 
             for (source in sources) {
                 coroutineContext.ensureActive()
+                if (extractSafUri(source) != null) {
+                    totalFiles++
+                    totalBytes += source.size.coerceAtLeast(0L)
+                    continue
+                }
                 val resolvedSrc = resolveNode(source)
                 when (resolvedSrc) {
                     is ResolvedNode.Local -> {
                         val file = resolvedSrc.file
+                        if (resolvedDest is ResolvedNode.Local && file.isDirectory &&
+                            isSameOrDescendant(file, resolvedDest.file)
+                        ) {
+                            throw IllegalArgumentException(
+                                "Cannot copy '${file.name}' into itself or one of its subfolders."
+                            )
+                        }
                         if (file.exists()) {
-                            if (file.isDirectory) {
-                                file.walkTopDown().onFail { _, _ -> }.forEach { f ->
-                                    if (!f.isDirectory) {
-                                        totalFiles++
-                                        totalBytes += f.length()
+                            if (file.isDirectory && !Files.isSymbolicLink(file.toPath())) {
+                                file.walkTopDown()
+                                    .onEnter { dir -> !Files.isSymbolicLink(dir.toPath()) }
+                                    .onFail { _, _ -> }
+                                    .forEach { f ->
+                                        if (!f.isDirectory && !Files.isSymbolicLink(f.toPath())) {
+                                            totalFiles++
+                                            totalBytes += f.length()
+                                        }
                                     }
-                                }
-                            } else {
+                            } else if (!Files.isSymbolicLink(file.toPath())) {
                                 totalFiles++
                                 totalBytes += file.length()
                             }
@@ -194,29 +210,89 @@ class FileOperationEngine(
 
             for (source in sources) {
                 coroutineContext.ensureActive()
+                val safSourceUri = extractSafUri(source)
+                if (safSourceUri != null && resolvedDest is ResolvedNode.Local) {
+                    if (source.isDirectory) {
+                        throw IOException("Copying SAF folders directly is unsupported. Open the folder to copy files.")
+                    }
+                    val targetFile = resolveLocalTargetFile(resolvedDest.file, source.name, conflictResolution)
+                    if (targetFile == null) {
+                        if (conflictResolution == ConflictResolution.CANCEL) {
+                            return@runCatching OperationResult.Cancelled(filesProcessed, bytesProcessed)
+                        }
+                        continue
+                    }
+                    val resolver = ArcaApplication.instance?.contentResolver
+                        ?: throw IOException("ContentResolver unavailable for SAF copy: ${source.name}")
+                    val inStream = resolver.openInputStream(Uri.parse(safSourceUri))
+                        ?: throw IOException("Cannot open input stream for SAF document: ${source.name}")
+                    inStream.use { input ->
+                        FileOutputStream(targetFile).use { output ->
+                            StreamCopier.copyStream(
+                                source = input,
+                                destination = output,
+                                onBytesCopied = { chunk ->
+                                    bytesProcessed += chunk
+                                    emitProgress(onProgress, bytesProcessed, totalBytes, filesProcessed, totalFiles, source.name)
+                                }
+                            )
+                        }
+                    }
+                    notifyMediaScanner(targetFile.absolutePath)
+                    filesProcessed++
+                    continue
+                }
+
                 val resolvedSrc = resolveNode(source)
 
                 when {
                     // 1. Local -> Local (Phone -> Phone)
                     resolvedSrc is ResolvedNode.Local && resolvedDest is ResolvedNode.Local -> {
                         val srcFile = resolvedSrc.file
-                        if (!srcFile.exists()) continue
+                        if (!srcFile.exists() || Files.isSymbolicLink(srcFile.toPath())) continue
 
                         if (srcFile.isDirectory) {
-                            val targetSubDir = File(resolvedDest.file, srcFile.name)
+                            if (isSameOrDescendant(srcFile, resolvedDest.file)) {
+                                throw IllegalArgumentException(
+                                    "Cannot copy '${srcFile.name}' into itself or one of its subfolders."
+                                )
+                            }
+                            val targetSubDir = resolveLocalTargetDirectory(resolvedDest.file, srcFile.name, conflictResolution)
+                            if (targetSubDir == null) {
+                                if (conflictResolution == ConflictResolution.CANCEL) {
+                                    return@runCatching OperationResult.Cancelled(filesProcessed, bytesProcessed)
+                                }
+                                continue
+                            }
                             if (!targetSubDir.exists()) targetSubDir.mkdirs()
 
-                            srcFile.walkTopDown().onFail { _, _ -> }.forEach { child ->
+                            val children = srcFile.walkTopDown()
+                                .onEnter { dir -> !Files.isSymbolicLink(dir.toPath()) }
+                                .onFail { _, _ -> }
+                                .toList()
+                            for (child in children) {
                                 coroutineContext.ensureActive()
+                                if (Files.isSymbolicLink(child.toPath())) continue
                                 val relativePath = child.relativeTo(srcFile).path
                                 val targetChild = File(targetSubDir, relativePath)
 
                                 if (child.isDirectory) {
                                     if (!targetChild.exists()) targetChild.mkdirs()
                                 } else {
+                                    val resolvedChildTarget = resolveLocalTargetFile(
+                                        parentDir = targetChild.parentFile ?: targetSubDir,
+                                        desiredName = child.name,
+                                        conflictResolution = conflictResolution
+                                    )
+                                    if (resolvedChildTarget == null) {
+                                        if (conflictResolution == ConflictResolution.CANCEL) {
+                                            return@runCatching OperationResult.Cancelled(filesProcessed, bytesProcessed)
+                                        }
+                                        continue
+                                    }
                                     copyLocalSingleFile(
                                         source = child,
-                                        destination = targetChild,
+                                        destination = resolvedChildTarget,
                                         conflictResolution = conflictResolution,
                                         verifyIntegrity = verifyIntegrity,
                                         onChunkCopied = { chunk ->
@@ -225,7 +301,7 @@ class FileOperationEngine(
                                         }
                                     )
                                     filesProcessed++
-                                    val relKey = srcFile.name + "/" + relativePath.replace('\\', '/')
+                                    val relKey = targetSubDir.name + "/" + relativePath.replace('\\', '/')
                                     journalEntry?.let { entry ->
                                         journalRepository?.updateItemProgress(entry.id, relKey, JournalItemState.COMPLETED)
                                     }
@@ -316,7 +392,13 @@ class FileOperationEngine(
                     // 3. Remote -> Local (NAS / Server -> Phone)
                     resolvedSrc is ResolvedNode.Remote && resolvedDest is ResolvedNode.Local -> {
                         if (source.isDirectory) {
-                            val targetLocalSubDir = File(resolvedDest.file, source.name)
+                            val targetLocalSubDir = resolveLocalTargetDirectory(resolvedDest.file, source.name, conflictResolution)
+                            if (targetLocalSubDir == null) {
+                                if (conflictResolution == ConflictResolution.CANCEL) {
+                                    return@runCatching OperationResult.Cancelled(filesProcessed, bytesProcessed)
+                                }
+                                continue
+                            }
                             if (!targetLocalSubDir.exists()) targetLocalSubDir.mkdirs()
 
                             val tree = resolvedSrc.operator.listTree(source).getOrDefault(emptyList())
@@ -456,12 +538,44 @@ class FileOperationEngine(
 
             for (source in sources) {
                 coroutineContext.ensureActive()
+                val safSourceUri = extractSafUri(source)
+                if (safSourceUri != null && resolvedDest is ResolvedNode.Local) {
+                    val copyResult = copy(
+                        sources = listOf(source),
+                        destinationDir = destinationDir,
+                        conflictResolution = conflictResolution,
+                        onProgress = onProgress
+                    ).getOrThrow()
+                    if (copyResult is OperationResult.Success) {
+                        val resolver = ArcaApplication.instance?.contentResolver
+                            ?: throw IOException("ContentResolver unavailable for SAF move cleanup: ${source.name}")
+                        DocumentsContract.deleteDocument(resolver, Uri.parse(safSourceUri))
+                        filesProcessed += copyResult.filesProcessed
+                        bytesProcessed += copyResult.bytesProcessed
+                    } else if (copyResult is OperationResult.Cancelled) {
+                        return@runCatching copyResult
+                    }
+                    continue
+                }
+
                 val resolvedSrc = resolveNode(source)
 
                 // Check for fast POSIX or remote rename within the same provider
                 if (resolvedSrc is ResolvedNode.Local && resolvedDest is ResolvedNode.Local) {
                     val srcFile = resolvedSrc.file
                     if (!srcFile.exists()) continue
+                    if (srcFile.isDirectory && isSameOrDescendant(srcFile, resolvedDest.file)) {
+                        throw IllegalArgumentException(
+                            "Cannot move '${srcFile.name}' into itself or one of its subfolders."
+                        )
+                    }
+                    val srcParentCanon = runCatching { srcFile.parentFile?.canonicalFile }.getOrNull()
+                    val destCanon = runCatching { resolvedDest.file.canonicalFile }.getOrNull()
+                    if (srcParentCanon != null && srcParentCanon == destCanon) {
+                        throw IllegalArgumentException(
+                            "'${srcFile.name}' is already in this folder."
+                        )
+                    }
 
                     val targetFile = resolveLocalTargetFile(resolvedDest.file, srcFile.name, conflictResolution)
                     if (targetFile == null) {
@@ -642,9 +756,19 @@ class FileOperationEngine(
         return candidate.takeIf { it.startsWith("content://", ignoreCase = true) }
     }
 
+    private fun isSameOrDescendant(sourceDir: File, destinationDir: File): Boolean {
+        val srcCanon = runCatching { sourceDir.canonicalPath }.getOrDefault(sourceDir.absolutePath)
+        val destCanon = runCatching { destinationDir.canonicalPath }.getOrDefault(destinationDir.absolutePath)
+        return destCanon == srcCanon || destCanon.startsWith(srcCanon + File.separator)
+    }
+
     private fun calculateLocalTargetSize(file: File): Long {
+        if (Files.isSymbolicLink(file.toPath())) return 0L
         return if (file.isDirectory) {
-            file.walkTopDown().onFail { _, _ -> }.sumOf { if (it.isFile) it.length() else 0L }
+            file.walkTopDown()
+                .onEnter { dir -> !Files.isSymbolicLink(dir.toPath()) }
+                .onFail { _, _ -> }
+                .sumOf { if (it.isFile && !Files.isSymbolicLink(it.toPath())) it.length() else 0L }
         } else {
             file.length()
         }
@@ -961,6 +1085,22 @@ class FileOperationEngine(
             ConflictResolution.SKIP -> null
             ConflictResolution.CANCEL -> null
             ConflictResolution.OVERWRITE -> initialFile
+            ConflictResolution.RENAME_AUTO -> ConflictHelper.getNonConflictingDestination(parentDir, desiredName)
+        }
+    }
+
+    private fun resolveLocalTargetDirectory(
+        parentDir: File,
+        desiredName: String,
+        conflictResolution: ConflictResolution
+    ): File? {
+        val initialDir = File(parentDir, desiredName)
+        if (!initialDir.exists()) return initialDir
+
+        return when (conflictResolution) {
+            ConflictResolution.SKIP -> null
+            ConflictResolution.CANCEL -> null
+            ConflictResolution.OVERWRITE -> initialDir
             ConflictResolution.RENAME_AUTO -> ConflictHelper.getNonConflictingDestination(parentDir, desiredName)
         }
     }

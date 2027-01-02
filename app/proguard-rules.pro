@@ -52,6 +52,11 @@
 -keep class com.palantir.isofilereader.** { *; }
 -dontwarn com.palantir.isofilereader.**
 
+# 9. Apache PDFBox-Android (PDF text extraction & search)
+-keep class com.tom_roush.pdfbox.** { *; }
+-dontwarn com.tom_roush.pdfbox.**
+-dontwarn org.bouncycastle.**
+
 # 8. Android WorkManager Workers
 -keep class * extends androidx.work.Worker {
     <init>(...);

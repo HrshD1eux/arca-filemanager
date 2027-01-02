@@ -11,6 +11,7 @@ import com.Hrshd1eux.filemanager.core.backup.model.BackupProfile
 import com.Hrshd1eux.filemanager.core.backup.model.MirrorDeletionNotConfirmedException
 import com.Hrshd1eux.filemanager.core.backup.repository.BackupProfileRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +23,8 @@ import kotlinx.coroutines.withContext
 class BackupViewModel @JvmOverloads constructor(
     application: Application,
     private val repository: BackupProfileRepository = BackupProfileRepository.getInstance(application),
-    private val backupEngine: BackupEngine = BackupEngine(repository = repository)
+    private val backupEngine: BackupEngine = BackupEngine(repository = repository),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : AndroidViewModel(application) {
 
     val profiles: StateFlow<List<BackupProfile>> = repository.profiles
@@ -64,7 +66,7 @@ class BackupViewModel @JvmOverloads constructor(
             _isPreviewing.value = true
             _errorMessage.value = null
             try {
-                val preview = withContext(Dispatchers.IO) {
+                val preview = withContext(ioDispatcher) {
                     backupEngine.previewBackup(profile)
                 }
                 _previewReport.value = preview
@@ -84,7 +86,7 @@ class BackupViewModel @JvmOverloads constructor(
             _errorMessage.value = null
 
             try {
-                val report = withContext(Dispatchers.IO) {
+                val report = withContext(ioDispatcher) {
                     backupEngine.executeBackup(
                         profile = profile,
                         confirmedMirrorDeletion = confirmedMirrorDeletion,

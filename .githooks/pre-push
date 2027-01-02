@@ -1,0 +1,55 @@
+#!/bin/sh
+# ARCA File Manager - Pre-push verification gate
+# Runs Tier 1 + Tier 2 unit/UI tests and Tier 3 Pixel_6_Pro E2E tests before every git push.
+# Escape hatch (explicit only): ARCA_SKIP_EMULATOR=1 git push
+
+set -e
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+echo ""
+echo "================================================================"
+echo "  ARCA pre-push gate: Tier 1+2 Unit/UI & Tier 3 Pixel_6_Pro E2E"
+echo "================================================================"
+
+echo ""
+echo "[1/2] Running ./gradlew testDebugUnitTest --no-daemon ..."
+if ! ./gradlew testDebugUnitTest --no-daemon; then
+    echo ""
+    echo "[BLOCKED] Unit / Robolectric UI tests failed. Push aborted." >&2
+    exit 1
+fi
+
+echo ""
+if [ "${ARCA_SKIP_EMULATOR:-0}" = "1" ]; then
+    echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!" >&2
+    echo "  WARNING: ARCA_SKIP_EMULATOR=1 is set." >&2
+    echo "  Skipping Tier 3 Pixel_6_Pro instrumented E2E suite!" >&2
+    echo "  GitHub Actions CI will still enforce E2E checks on push/PR." >&2
+    echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!" >&2
+    exit 0
+fi
+
+echo "[2/2] Running Tier 3 Pixel_6_Pro E2E tests ..."
+if command -v pwsh >/dev/null 2>&1; then
+    PS_BIN="pwsh"
+elif command -v powershell.exe >/dev/null 2>&1; then
+    PS_BIN="powershell.exe"
+elif command -v powershell >/dev/null 2>&1; then
+    PS_BIN="powershell"
+else
+    echo "[BLOCKED] Neither pwsh nor powershell found on PATH to run scripts/run_pixel6pro_e2e.ps1." >&2
+    echo "          Install PowerShell or explicitly set ARCA_SKIP_EMULATOR=1 to bypass." >&2
+    exit 1
+fi
+
+if ! "$PS_BIN" -NoProfile -ExecutionPolicy Bypass -File "scripts/run_pixel6pro_e2e.ps1" -Headless -StopEmulatorAfter; then
+    echo ""
+    echo "[BLOCKED] Pixel_6_Pro E2E tests failed. Push aborted." >&2
+    exit 1
+fi
+
+echo ""
+echo "[PASS] All pre-push test gates passed. Proceeding with push."
+exit 0

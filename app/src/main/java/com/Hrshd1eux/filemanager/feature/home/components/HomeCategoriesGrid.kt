@@ -17,7 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderZip
@@ -156,7 +156,7 @@ fun HomeCategoriesGrid(
             )
 
             CategoryGridItem(
-                icon = Icons.Default.DeleteSweep,
+                icon = Icons.Default.DeleteOutline,
                 label = stringResource(R.string.category_trash),
                 iconTint = CategoryRed,
                 onClick = {

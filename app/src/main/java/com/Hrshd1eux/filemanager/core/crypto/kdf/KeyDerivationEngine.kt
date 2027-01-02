@@ -30,19 +30,21 @@ class KeyDerivationEngine {
     }
 
     /**
-     * Derives a dedicated sub-key using HKDF-SHA256 (HMAC-based Extract-and-Expand Key Derivation).
+     * Derives a dedicated sub-key using RFC 5869 HKDF-SHA256 (HMAC-based Extract-and-Expand Key Derivation).
      */
+    @JvmOverloads
     fun expandSubKey(
         masterKey: SecretKey,
         info: ByteArray,
-        lengthBytes: Int = 32
+        lengthBytes: Int = 32,
+        salt: ByteArray? = null
     ): SecretKey {
         require(lengthBytes in 1..255 * 32) { "Requested HKDF length is out of bounds" }
 
+        // RFC 5869 Extract: PRK = HMAC-Hash(salt, IKM). If salt is omitted, use HashLen zero bytes.
+        val effectiveSalt = if (salt != null && salt.isNotEmpty()) salt else ByteArray(32)
         val mac = Mac.getInstance(HMAC_SHA256_ALGORITHM)
-        // Extract step (Pseudo-Random Key)
-        val prkSpec = SecretKeySpec(masterKey.encoded, HMAC_SHA256_ALGORITHM)
-        mac.init(prkSpec)
+        mac.init(SecretKeySpec(effectiveSalt, HMAC_SHA256_ALGORITHM))
         val prk = mac.doFinal(masterKey.encoded)
 
         // Expand step

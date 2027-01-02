@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -973,7 +974,7 @@ private fun TrashEntryListCard(
                 IconButton(
                     onClick = onRestore,
                     enabled = !isOperating,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Restore,
@@ -987,7 +988,7 @@ private fun TrashEntryListCard(
                 IconButton(
                     onClick = onShred,
                     enabled = !isOperating,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.DeleteForever,
@@ -1094,7 +1095,7 @@ private fun TrashEntryGridCard(
                     IconButton(
                         onClick = onRestore,
                         enabled = !isOperating,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Restore,
@@ -1106,7 +1107,7 @@ private fun TrashEntryGridCard(
                     IconButton(
                         onClick = onShred,
                         enabled = !isOperating,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteForever,

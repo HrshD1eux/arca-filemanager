@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
@@ -82,7 +82,7 @@ fun HomeQuickAccessRow(
         }
 
         QuickAccessTile(
-            icon = Icons.Default.Language,
+            icon = Icons.Default.Lan,
             iconTint = Color(0xFF00897B),
             title = stringResource(R.string.nav_network),
             subtitle = stringResource(R.string.badge_network_offline),

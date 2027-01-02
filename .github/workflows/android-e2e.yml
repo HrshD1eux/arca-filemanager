@@ -1,0 +1,115 @@
+name: Android Tests & Pixel 6 Pro E2E
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-and-ui-matrix:
+    name: Tier 1+2 Unit & Robolectric UI Matrix
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Grant Execute Permission for Gradle Wrapper
+        run: chmod +x gradlew
+
+      - name: Run Test Coverage Audit
+        shell: pwsh
+        run: ./scripts/audit_test_coverage.ps1
+
+      - name: Run Tier 1 + Tier 2 Tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Upload Unit Test Reports (HTML + XML)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-and-ui-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+            build/arca-test-reports/coverage-audit.json
+          retention-days: 14
+
+  pixel-6-pro-e2e:
+    name: Tier 3 Pixel 6 Pro Instrumented E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Grant Execute Permission for Gradle Wrapper
+        run: chmod +x gradlew
+
+      - name: Check & Enable KVM Acceleration
+        id: kvm
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            echo "KVM hardware acceleration is available and enabled."
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::/dev/kvm is not available on this runner. Falling back to software emulation (may be slow)."
+          fi
+
+      - name: Run Instrumented E2E Tests on Pixel 6 Pro (API 35)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6_pro
+          disable-animations: true
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          pre-emulator-launch-script: echo "Starting Pixel 6 Pro AVD (KVM=${{ steps.kvm.outputs.available }})"
+          script: |
+            adb shell appops set hrshd1eux.arca.filemanager.debug MANAGE_EXTERNAL_STORAGE allow || true
+            adb logcat -c || true
+            set +e
+            ./gradlew connectedDebugAndroidTest --no-daemon
+            TEST_EXIT=$?
+            mkdir -p build/arca-test-reports
+            adb logcat -d -v time > build/arca-test-reports/pixel6pro-logcat.txt || true
+            exit $TEST_EXIT
+
+      - name: Upload Connected Test Report & Logcat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixel-6-pro-e2e-reports
+          path: |
+            app/build/reports/androidTests/connected/
+            app/build/outputs/androidTest-results/connected/
+            build/arca-test-reports/pixel6pro-logcat.txt
+          retention-days: 14

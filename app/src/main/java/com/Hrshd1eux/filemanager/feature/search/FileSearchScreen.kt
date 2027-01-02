@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -54,7 +55,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Unarchive
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -84,7 +86,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import com.Hrshd1eux.filemanager.feature.archive.components.ArchiveTestDialog
 import com.Hrshd1eux.filemanager.feature.archive.components.CompressDialog
+import com.Hrshd1eux.filemanager.feature.archive.components.ExtractOptionsBottomSheet
+import com.Hrshd1eux.filemanager.feature.archive.components.PasswordPromptDialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -169,6 +174,7 @@ fun FileSearchScreen(
     val selectedNodes by viewModel.selectedNodes.collectAsStateWithLifecycle()
     val isOperating by viewModel.isOperating.collectAsStateWithLifecycle()
     val operationProgress by viewModel.operationProgress.collectAsStateWithLifecycle()
+    val testReport by viewModel.testReport.collectAsStateWithLifecycle()
     val isSelectionMode = selectedNodes.isNotEmpty()
 
     var showSortMenu by remember { mutableStateOf(false) }
@@ -181,6 +187,15 @@ fun FileSearchScreen(
     var showSelectionOverflowMenu by remember { mutableStateOf(false) }
     var showCompressDialog by remember { mutableStateOf(false) }
     var showBatchPropertiesDialog by remember { mutableStateOf(false) }
+    var nodeToExtract by remember { mutableStateOf<StorageNode?>(null) }
+    var nodeForCustomExtract by remember { mutableStateOf<StorageNode?>(null) }
+    var customExtractResolution by remember { mutableStateOf(com.Hrshd1eux.filemanager.core.operations.model.ConflictResolution.RENAME_AUTO) }
+    var customExtractVerify by remember { mutableStateOf(false) }
+    var showCustomExtractPicker by remember { mutableStateOf(false) }
+    var testingArchiveName by remember { mutableStateOf("") }
+    var pendingPasswordExtraction by remember {
+        mutableStateOf<Triple<StorageNode, File, Pair<com.Hrshd1eux.filemanager.core.operations.model.ConflictResolution, Boolean>>?>(null)
+    }
 
     val focusRequester = remember { FocusRequester() }
 
@@ -192,8 +207,9 @@ fun FileSearchScreen(
                 viewModel.onCategorySelect(matchedCategory)
             }
         }
-        if (initialCategory == null) {
-            focusRequester.requestFocus()
+        if (initialCategory == null && !isSelectionMode) {
+            kotlinx.coroutines.yield()
+            runCatching { focusRequester.requestFocus() }
         }
     }
 
@@ -308,7 +324,7 @@ fun FileSearchScreen(
                                     text = { Text(stringResource(R.string.action_send_arca_drop)) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Default.Wifi,
+                                            imageVector = Icons.Default.WifiTethering,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary
                                         )
@@ -581,6 +597,11 @@ fun FileSearchScreen(
                             },
                             onShare = { FileIntentDispatcher.share(context, it) },
                             onShowInFolder = { onNavigateToDirectory(File(it.path).parent ?: "") },
+                            onExtract = { nodeToExtract = it },
+                            onTestArchive = {
+                                testingArchiveName = it.name
+                                viewModel.testArchive(it)
+                            },
                             onRename = { nodeToRename = it },
                             onDelete = { nodeToDelete = it },
                             onProperties = { selectedNodeForProperties = it }
@@ -612,7 +633,26 @@ fun FileSearchScreen(
                             },
                             onToggleSelection = { node ->
                                 viewModel.toggleSelection(node)
-                            }
+                            },
+                            onOpenWith = { FileIntentDispatcher.openWith(context, it) },
+                            onCopy = {
+                                viewModel.startSelection(it)
+                                showCopyDestinationPicker = true
+                            },
+                            onMove = {
+                                viewModel.startSelection(it)
+                                showMoveDestinationPicker = true
+                            },
+                            onShare = { FileIntentDispatcher.share(context, it) },
+                            onShowInFolder = { onNavigateToDirectory(File(it.path).parent ?: "") },
+                            onExtract = { nodeToExtract = it },
+                            onTestArchive = {
+                                testingArchiveName = it.name
+                                viewModel.testArchive(it)
+                            },
+                            onRename = { nodeToRename = it },
+                            onDelete = { nodeToDelete = it },
+                            onProperties = { selectedNodeForProperties = it }
                         )
                     }
                 }
@@ -680,6 +720,7 @@ fun FileSearchScreen(
             storageProvider = viewModel.storageProvider,
             title = "Move to",
             confirmButtonText = "Move Here",
+            sourceParentPaths = selectedNodes.mapNotNull { File(it.path).parent }.toSet(),
             onDestinationSelected = { dest, integrity ->
                 viewModel.moveSelected(dest, integrity)
                 showMoveDestinationPicker = false
@@ -800,6 +841,89 @@ fun FileSearchScreen(
                     Text("Close")
                 }
             }
+        )
+    }
+
+    // Extract Options Popup (3-dot Extract on Archive items)
+    val extractTarget = nodeToExtract
+    if (extractTarget != null) {
+        ExtractOptionsBottomSheet(
+            archiveName = extractTarget.name,
+            isSelective = false,
+            onExtractToSubfolder = { resolution, verifyIntegrity ->
+                nodeToExtract = null
+                val parentDir = File(extractTarget.path).parentFile ?: File("/storage/emulated/0")
+                val targetDir = File(parentDir, FileTypeResolver.stripArchiveExtension(extractTarget.name))
+                if (viewModel.isArchiveEncrypted(extractTarget)) {
+                    pendingPasswordExtraction = Triple(extractTarget, targetDir, resolution to verifyIntegrity)
+                } else {
+                    viewModel.extractArchive(extractTarget, targetDir, resolution, verifyIntegrity = verifyIntegrity)
+                }
+            },
+            onExtractHere = { resolution, verifyIntegrity ->
+                nodeToExtract = null
+                val parentDir = File(extractTarget.path).parentFile ?: File("/storage/emulated/0")
+                if (viewModel.isArchiveEncrypted(extractTarget)) {
+                    pendingPasswordExtraction = Triple(extractTarget, parentDir, resolution to verifyIntegrity)
+                } else {
+                    viewModel.extractArchive(extractTarget, parentDir, resolution, verifyIntegrity = verifyIntegrity)
+                }
+            },
+            onExtractToCustom = { resolution, verifyIntegrity ->
+                nodeToExtract = null
+                nodeForCustomExtract = extractTarget
+                customExtractResolution = resolution
+                customExtractVerify = verifyIntegrity
+                showCustomExtractPicker = true
+            },
+            onDismiss = { nodeToExtract = null }
+        )
+    }
+
+    if (showCustomExtractPicker && nodeForCustomExtract != null) {
+        val targetArchive = nodeForCustomExtract!!
+        DestinationPickerDialog(
+            storageProvider = viewModel.storageProvider,
+            title = stringResource(R.string.action_extract_to_ellipsis),
+            confirmButtonText = stringResource(R.string.action_extract_here),
+            onDestinationSelected = { dest, verifyFromPicker ->
+                showCustomExtractPicker = false
+                nodeForCustomExtract = null
+                val verifyFinal = customExtractVerify || verifyFromPicker
+                val targetDir = File(dest.path, FileTypeResolver.stripArchiveExtension(targetArchive.name))
+                if (viewModel.isArchiveEncrypted(targetArchive)) {
+                    pendingPasswordExtraction = Triple(targetArchive, targetDir, customExtractResolution to verifyFinal)
+                } else {
+                    viewModel.extractArchive(targetArchive, targetDir, customExtractResolution, verifyIntegrity = verifyFinal)
+                }
+            },
+            onDismiss = {
+                showCustomExtractPicker = false
+                nodeForCustomExtract = null
+            }
+        )
+    }
+
+    pendingPasswordExtraction?.let { (archive, destDir, options) ->
+        PasswordPromptDialog(
+            archiveName = archive.name,
+            onUnlock = { password ->
+                pendingPasswordExtraction = null
+                viewModel.extractArchive(archive, destDir, options.first, password = password, verifyIntegrity = options.second)
+            },
+            onDismiss = { pendingPasswordExtraction = null }
+        )
+    }
+
+    val currentTestReport = testReport
+    if (currentTestReport != null) {
+        ArchiveTestDialog(
+            archiveName = testingArchiveName,
+            isTesting = false,
+            progress = null,
+            report = currentTestReport,
+            onCancel = {},
+            onDismiss = { viewModel.dismissTestReport() }
         )
     }
 }
@@ -981,6 +1105,8 @@ private fun SearchResultsList(
     onMove: (StorageNode) -> Unit,
     onShare: (StorageNode) -> Unit,
     onShowInFolder: (StorageNode) -> Unit,
+    onExtract: (StorageNode) -> Unit,
+    onTestArchive: (StorageNode) -> Unit,
     onRename: (StorageNode) -> Unit,
     onDelete: (StorageNode) -> Unit,
     onProperties: (StorageNode) -> Unit,
@@ -1018,6 +1144,8 @@ private fun SearchResultsList(
                     onMove = { onMove(node) },
                     onShare = { onShare(node) },
                     onShowInFolder = { onShowInFolder(node) },
+                    onExtract = { onExtract(node) },
+                    onTestArchive = { onTestArchive(node) },
                     onRename = { onRename(node) },
                     onDelete = { onDelete(node) },
                     onProperties = { onProperties(node) }
@@ -1035,6 +1163,16 @@ private fun SearchResultsGrid(
     onItemClick: (StorageNode) -> Unit,
     onItemLongClick: (StorageNode) -> Unit,
     onToggleSelection: (StorageNode) -> Unit,
+    onOpenWith: (StorageNode) -> Unit = {},
+    onCopy: (StorageNode) -> Unit = {},
+    onMove: (StorageNode) -> Unit = {},
+    onShare: (StorageNode) -> Unit = {},
+    onShowInFolder: (StorageNode) -> Unit = {},
+    onExtract: (StorageNode) -> Unit = {},
+    onTestArchive: (StorageNode) -> Unit = {},
+    onRename: (StorageNode) -> Unit = {},
+    onDelete: (StorageNode) -> Unit = {},
+    onProperties: (StorageNode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -1062,7 +1200,17 @@ private fun SearchResultsGrid(
                         if (isSelectionMode) onToggleSelection(node) else onItemClick(node)
                     },
                     onLongClick = { onItemLongClick(node) },
-                    onToggleSelection = { onToggleSelection(node) }
+                    onToggleSelection = { onToggleSelection(node) },
+                    onOpenWith = { onOpenWith(node) },
+                    onCopy = { onCopy(node) },
+                    onMove = { onMove(node) },
+                    onShare = { onShare(node) },
+                    onShowInFolder = { onShowInFolder(node) },
+                    onExtract = { onExtract(node) },
+                    onTestArchive = { onTestArchive(node) },
+                    onRename = { onRename(node) },
+                    onDelete = { onDelete(node) },
+                    onProperties = { onProperties(node) }
                 )
             }
         }
@@ -1082,6 +1230,8 @@ private fun SearchResultItem(
     onMove: () -> Unit,
     onShare: () -> Unit,
     onShowInFolder: () -> Unit,
+    onExtract: () -> Unit,
+    onTestArchive: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onProperties: () -> Unit,
@@ -1237,6 +1387,24 @@ private fun SearchResultItem(
                                 }
                             )
                         }
+                        if (FileTypeResolver.isArchive(node.name)) {
+                            DropdownMenuItem(
+                                text = { Text("Extract...") },
+                                leadingIcon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onExtract()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Test Archive") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onTestArchive()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Show in folder") },
                             leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
@@ -1285,8 +1453,20 @@ private fun SearchResultGridItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleSelection: () -> Unit,
+    onOpenWith: () -> Unit = {},
+    onCopy: () -> Unit = {},
+    onMove: () -> Unit = {},
+    onShare: () -> Unit = {},
+    onShowInFolder: () -> Unit = {},
+    onExtract: () -> Unit = {},
+    onTestArchive: () -> Unit = {},
+    onRename: () -> Unit = {},
+    onDelete: () -> Unit = {},
+    onProperties: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var showMenu by remember { mutableStateOf(false) }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -1325,6 +1505,111 @@ private fun SearchResultGridItem(
                             checked = isSelected,
                             onCheckedChange = { onToggleSelection() }
                         )
+                    }
+                } else {
+                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                        IconButton(
+                            onClick = { showMenu = !showMenu },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false }
+                        ) {
+                            if (!node.isDirectory) {
+                                DropdownMenuItem(
+                                    text = { Text("Open with") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onOpenWith()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Copy") },
+                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onCopy()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onMove()
+                                }
+                            )
+                            if (FileTypeResolver.isArchive(node.name)) {
+                                DropdownMenuItem(
+                                    text = { Text("Extract...") },
+                                    leadingIcon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onExtract()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Test Archive") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onTestArchive()
+                                    }
+                                )
+                            }
+                            if (!node.isDirectory) {
+                                DropdownMenuItem(
+                                    text = { Text("Share") },
+                                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onShare()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Show in folder") },
+                                leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onShowInFolder()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Rename") },
+                                leadingIcon = { Icon(Icons.Default.DriveFileRenameOutline, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onRename()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    showMenu = false
+                                    onDelete()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Properties") },
+                                leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onProperties()
+                                }
+                            )
+                        }
                     }
                 }
             }

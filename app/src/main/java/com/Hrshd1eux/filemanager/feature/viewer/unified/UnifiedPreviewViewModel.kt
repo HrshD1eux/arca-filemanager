@@ -20,7 +20,9 @@ import com.Hrshd1eux.filemanager.core.storage.util.FileTypeResolver
 import com.Hrshd1eux.filemanager.feature.viewer.audio.util.AudioMetadataExtractor
 import com.Hrshd1eux.filemanager.feature.viewer.image.decoder.AndroidImageBitmapDecoder
 import com.Hrshd1eux.filemanager.feature.viewer.image.decoder.ImageBitmapDecoder
+import com.Hrshd1eux.filemanager.feature.viewer.unified.loader.PdfPageTextLayer
 import com.Hrshd1eux.filemanager.feature.viewer.unified.loader.PdfPreviewRenderer
+import com.Hrshd1eux.filemanager.feature.viewer.unified.loader.PdfSearchMatch
 import com.Hrshd1eux.filemanager.feature.viewer.unified.loader.TextPreviewLoader
 import com.Hrshd1eux.filemanager.feature.viewer.unified.model.PreviewState
 import com.Hrshd1eux.filemanager.feature.viewer.unified.model.PreviewType
@@ -98,6 +100,26 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
 
     private val _pdfTotalPages = MutableStateFlow(0)
     val pdfTotalPages: StateFlow<Int> = _pdfTotalPages.asStateFlow()
+
+    private val _isPdfSearchVisible = MutableStateFlow(false)
+    val isPdfSearchVisible: StateFlow<Boolean> = _isPdfSearchVisible.asStateFlow()
+
+    private val _pdfSearchQuery = MutableStateFlow("")
+    val pdfSearchQuery: StateFlow<String> = _pdfSearchQuery.asStateFlow()
+
+    private val _pdfSearchCaseSensitive = MutableStateFlow(false)
+    val pdfSearchCaseSensitive: StateFlow<Boolean> = _pdfSearchCaseSensitive.asStateFlow()
+
+    private val _pdfSearchMatches = MutableStateFlow<List<PdfSearchMatch>>(emptyList())
+    val pdfSearchMatches: StateFlow<List<PdfSearchMatch>> = _pdfSearchMatches.asStateFlow()
+
+    private val _activePdfMatchIndex = MutableStateFlow(-1)
+    val activePdfMatchIndex: StateFlow<Int> = _activePdfMatchIndex.asStateFlow()
+
+    private var pdfSearchJob: Job? = null
+    private val pdfRenderedMaxDims = mutableMapOf<Int, Int>()
+    private val pdfRenderInFlight = mutableSetOf<Pair<Int, Int>>()
+    private val pdfTextInFlight = mutableSetOf<Int>()
 
     // In-flight Operation State
     private val _operationProgress = MutableStateFlow<OperationProgress?>(null)
@@ -266,17 +288,154 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
     }
 
     fun goToPdfPage(pageIndex: Int) {
-        val renderer = activePdfRenderer ?: return
         val current = _previewState.value as? PreviewState.PdfReady ?: return
         if (pageIndex in 0 until current.pageCount) {
-            viewModelScope.launch(ioDispatcher) {
-                renderer.renderPage(pageIndex).onSuccess { bitmap ->
-                    _pdfCurrentPage.value = pageIndex
-                    _previewState.value = current.copy(
-                        currentPageIndex = pageIndex,
-                        currentPageBitmap = bitmap
+            _pdfCurrentPage.value = pageIndex
+            _previewState.value = current.copy(
+                currentPageIndex = pageIndex,
+                currentPageBitmap = current.renderedPages[pageIndex] ?: current.currentPageBitmap
+            )
+            requestPdfPageRender(pageIndex, maxDimension = 2048)
+            requestPdfPageText(pageIndex)
+        }
+    }
+
+    fun updateVisiblePdfPage(pageIndex: Int) {
+        val current = _previewState.value as? PreviewState.PdfReady ?: return
+        if (pageIndex in 0 until current.pageCount && _pdfCurrentPage.value != pageIndex) {
+            _pdfCurrentPage.value = pageIndex
+            _previewState.value = current.copy(
+                currentPageIndex = pageIndex,
+                currentPageBitmap = current.renderedPages[pageIndex] ?: current.currentPageBitmap
+            )
+        }
+    }
+
+    fun requestPdfPageRender(pageIndex: Int, maxDimension: Int = 2048) {
+        val renderer = activePdfRenderer ?: return
+        val current = _previewState.value as? PreviewState.PdfReady ?: return
+        if (pageIndex !in 0 until current.pageCount) return
+
+        val clampedDim = maxDimension.coerceIn(1080, 3840)
+        val existingDim = pdfRenderedMaxDims[pageIndex] ?: 0
+        val existingBitmap = current.renderedPages[pageIndex]
+        if (existingBitmap != null && !existingBitmap.isRecycled && existingDim >= clampedDim) {
+            return
+        }
+        val requestKey = pageIndex to clampedDim
+        synchronized(pdfRenderInFlight) {
+            if (!pdfRenderInFlight.add(requestKey)) return
+        }
+
+        viewModelScope.launch(ioDispatcher) {
+            try {
+                renderer.renderPage(pageIndex, maxDimension = clampedDim).onSuccess { bitmap ->
+                    if (activePdfRenderer !== renderer) return@onSuccess
+                    val latest = _previewState.value as? PreviewState.PdfReady ?: return@onSuccess
+                    pdfRenderedMaxDims[pageIndex] = clampedDim
+                    val updatedMap = latest.renderedPages.toMutableMap().apply {
+                        put(pageIndex, bitmap)
+                    }
+                    _previewState.value = latest.copy(
+                        renderedPages = updatedMap,
+                        currentPageBitmap = if (pageIndex == latest.currentPageIndex) bitmap else latest.currentPageBitmap
                     )
                 }
+            } finally {
+                synchronized(pdfRenderInFlight) {
+                    pdfRenderInFlight.remove(requestKey)
+                }
+            }
+        }
+    }
+
+    fun requestPdfPageText(pageIndex: Int) {
+        val renderer = activePdfRenderer ?: return
+        val current = _previewState.value as? PreviewState.PdfReady ?: return
+        if (pageIndex !in 0 until current.pageCount) return
+        if (current.pageTextLayers.containsKey(pageIndex)) return
+
+        synchronized(pdfTextInFlight) {
+            if (!pdfTextInFlight.add(pageIndex)) return
+        }
+
+        viewModelScope.launch(ioDispatcher) {
+            try {
+                val layer = renderer.extractPageTextLayer(pageIndex)
+                if (activePdfRenderer !== renderer) return@launch
+                val latest = _previewState.value as? PreviewState.PdfReady ?: return@launch
+                val updatedLayers = latest.pageTextLayers.toMutableMap().apply {
+                    put(pageIndex, layer)
+                }
+                _previewState.value = latest.copy(pageTextLayers = updatedLayers)
+            } finally {
+                synchronized(pdfTextInFlight) {
+                    pdfTextInFlight.remove(pageIndex)
+                }
+            }
+        }
+    }
+
+    fun openPdfSearch() {
+        if (_previewType.value != PreviewType.PDF) return
+        _isPdfSearchVisible.value = true
+        recomputePdfSearchMatches()
+    }
+
+    fun closePdfSearch() {
+        pdfSearchJob?.cancel()
+        pdfSearchJob = null
+        _isPdfSearchVisible.value = false
+        _pdfSearchQuery.value = ""
+        _pdfSearchMatches.value = emptyList()
+        _activePdfMatchIndex.value = -1
+    }
+
+    fun updatePdfSearchQuery(query: String) {
+        _pdfSearchQuery.value = query
+        recomputePdfSearchMatches()
+    }
+
+    fun togglePdfSearchCaseSensitive() {
+        _pdfSearchCaseSensitive.value = !_pdfSearchCaseSensitive.value
+        recomputePdfSearchMatches()
+    }
+
+    fun nextPdfSearchMatch() {
+        val matches = _pdfSearchMatches.value
+        if (matches.isEmpty()) return
+        val current = _activePdfMatchIndex.value
+        val next = if (current !in matches.indices) 0 else (current + 1) % matches.size
+        _activePdfMatchIndex.value = next
+        _pdfCurrentPage.value = matches[next].pageIndex
+    }
+
+    fun previousPdfSearchMatch() {
+        val matches = _pdfSearchMatches.value
+        if (matches.isEmpty()) return
+        val current = _activePdfMatchIndex.value
+        val prev = if (current <= 0 || current !in matches.indices) matches.lastIndex else current - 1
+        _activePdfMatchIndex.value = prev
+        _pdfCurrentPage.value = matches[prev].pageIndex
+    }
+
+    private fun recomputePdfSearchMatches() {
+        pdfSearchJob?.cancel()
+        val query = _pdfSearchQuery.value
+        val renderer = activePdfRenderer
+        if (!_isPdfSearchVisible.value || query.isBlank() || renderer == null) {
+            _pdfSearchMatches.value = emptyList()
+            _activePdfMatchIndex.value = -1
+            return
+        }
+        val caseSensitive = _pdfSearchCaseSensitive.value
+        pdfSearchJob = viewModelScope.launch(ioDispatcher) {
+            val found = renderer.searchDocument(query, caseSensitive)
+            _pdfSearchMatches.value = found
+            val firstIdx = if (found.isNotEmpty()) 0 else -1
+            _activePdfMatchIndex.value = firstIdx
+            if (firstIdx >= 0) {
+                _pdfCurrentPage.value = found[firstIdx].pageIndex
             }
         }
     }
@@ -419,6 +578,12 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
             if (type != PreviewType.TEXT) {
                 closeTextSearch()
             }
+            if (type != PreviewType.PDF) {
+                closePdfSearch()
+            }
+            pdfRenderedMaxDims.clear()
+            synchronized(pdfRenderInFlight) { pdfRenderInFlight.clear() }
+            synchronized(pdfTextInFlight) { pdfTextInFlight.clear() }
 
             when (type) {
                 PreviewType.IMAGE -> {
@@ -470,15 +635,31 @@ class UnifiedPreviewViewModel @JvmOverloads constructor(
                     openResult.onSuccess { count ->
                         _pdfTotalPages.value = count
                         _pdfCurrentPage.value = 0
-                        pdfRenderer.renderPage(0).onSuccess { bitmap ->
+                        val metrics = pdfRenderer.getAllPageMetrics()
+                        if (count == 0) {
                             _previewState.value = PreviewState.PdfReady(
                                 file = file,
-                                pageCount = count,
+                                pageCount = 0,
                                 currentPageIndex = 0,
-                                currentPageBitmap = bitmap
+                                currentPageBitmap = null,
+                                pageMetrics = metrics
                             )
-                        }.onFailure { err ->
-                            _previewState.value = PreviewState.Error(file, "Failed to render PDF page: ${err.localizedMessage ?: "Unknown error"}")
+                        } else {
+                            pdfRenderer.renderPage(0, maxDimension = 2048).onSuccess { bitmap ->
+                                pdfRenderedMaxDims[0] = 2048
+                                val firstText = pdfRenderer.extractPageTextLayer(0)
+                                _previewState.value = PreviewState.PdfReady(
+                                    file = file,
+                                    pageCount = count,
+                                    currentPageIndex = 0,
+                                    currentPageBitmap = bitmap,
+                                    pageMetrics = metrics,
+                                    renderedPages = mapOf(0 to bitmap),
+                                    pageTextLayers = mapOf(0 to firstText)
+                                )
+                            }.onFailure { err ->
+                                _previewState.value = PreviewState.Error(file, "Failed to render PDF page: ${err.localizedMessage ?: "Unknown error"}")
+                            }
                         }
                     }.onFailure { err ->
                         _previewState.value = PreviewState.Unsupported(file, "application/pdf", "Unable to open PDF: ${err.localizedMessage ?: "Invalid or damaged document"}")

@@ -30,10 +30,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -43,24 +46,29 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PortableWifiOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -118,6 +126,7 @@ import com.Hrshd1eux.filemanager.feature.browser.components.DestinationPickerDia
 import com.Hrshd1eux.filemanager.feature.picker.FilePickerActivity
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -235,7 +244,7 @@ fun ArcaDropScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_cancel)
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     }
                 },
@@ -292,7 +301,7 @@ fun ArcaDropScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Devices,
+                                    imageVector = Icons.Default.WifiTethering,
                                     contentDescription = null,
                                     tint = if (state.isRunning) VaultEmerald else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
@@ -602,7 +611,7 @@ fun ArcaDropScreen(
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 44.dp)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -619,7 +628,7 @@ fun ArcaDropScreen(
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 44.dp)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -637,7 +646,7 @@ fun ArcaDropScreen(
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -782,15 +791,19 @@ fun ArcaDropScreen(
                                 } else {
                                     ""
                                 }
-                                val (lineText, lineColor) = when (received.outcome) {
-                                    DropSessionOutcome.RECEIVED -> {
-                                        "• ${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)}$timingSuffix)" to
-                                            MaterialTheme.colorScheme.onSurface
-                                    }
-                                    DropSessionOutcome.SENT -> {
-                                        "Sent • ${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)}$timingSuffix)" to
-                                            MaterialTheme.colorScheme.primary
-                                    }
+                                val (statusIcon, statusTint, statusBadgeText, detailText) = when (received.outcome) {
+                                    DropSessionOutcome.RECEIVED -> Quad(
+                                        Icons.Default.ArrowDownward,
+                                        VaultEmerald,
+                                        "Received",
+                                        "${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)}$timingSuffix)"
+                                    )
+                                    DropSessionOutcome.SENT -> Quad(
+                                        Icons.Default.ArrowUpward,
+                                        MaterialTheme.colorScheme.primary,
+                                        "Sent",
+                                        "${received.name} (${FileFormatter.formatFileSize(received.sizeBytes)}$timingSuffix)"
+                                    )
                                     DropSessionOutcome.CANCELLED -> {
                                         val pct = if (received.sizeBytes > 0L) {
                                             ((received.bytesTransferred * 100L) / received.sizeBytes).toInt().coerceIn(0, 100)
@@ -802,21 +815,64 @@ fun ArcaDropScreen(
                                         } else {
                                             ""
                                         }
-                                        "Cancelled • ${received.name} (${FileFormatter.formatFileSize(received.bytesTransferred)} / ${FileFormatter.formatFileSize(received.sizeBytes)} • $pct%$stoppedPart)" to
-                                            Color(0xFFD97706)
+                                        Quad(
+                                            Icons.Default.Cancel,
+                                            Color(0xFFD97706),
+                                            "Cancelled",
+                                            "${received.name} (${FileFormatter.formatFileSize(received.bytesTransferred)} / ${FileFormatter.formatFileSize(received.sizeBytes)} • $pct%$stoppedPart)"
+                                        )
                                     }
-                                    DropSessionOutcome.FAILED -> {
-                                        "Failed • ${received.name} (${FileFormatter.formatFileSize(received.bytesTransferred)} / ${FileFormatter.formatFileSize(received.sizeBytes)})" to
-                                            MaterialTheme.colorScheme.error
+                                    DropSessionOutcome.FAILED -> Quad(
+                                        Icons.Default.ErrorOutline,
+                                        MaterialTheme.colorScheme.error,
+                                        "Failed",
+                                        "${received.name} (${FileFormatter.formatFileSize(received.bytesTransferred)} / ${FileFormatter.formatFileSize(received.sizeBytes)})"
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = statusTint.copy(alpha = 0.08f),
+                                    border = BorderStroke(0.5.dp, statusTint.copy(alpha = 0.25f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(statusTint.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = statusIcon,
+                                                contentDescription = null,
+                                                tint = statusTint,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = statusBadgeText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = statusTint
+                                            )
+                                            Text(
+                                                text = detailText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
-                                Text(
-                                    text = lineText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = lineColor,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -875,7 +931,7 @@ fun ArcaDropScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = { showRetentionDialog = true },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Tune,
@@ -886,7 +942,7 @@ fun ArcaDropScreen(
                                 if (state.logs.isNotEmpty()) {
                                     IconButton(
                                         onClick = { showClearConfirmDialog = true },
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.DeleteSweep,
@@ -918,39 +974,126 @@ fun ArcaDropScreen(
                                 )
                             }
                         } else {
-                            val dateFormat = remember { SimpleDateFormat("dd/MM/yy HH:mm:ss", Locale.getDefault()) }
+                            val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+                            val fullDateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
                             val visibleLogs = if (showAllLogs) state.logs else state.logs.take(30)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                visibleLogs.forEach { log ->
-                                    val dateFormatted = remember(log.timestampMs) { dateFormat.format(Date(log.timestampMs)) }
-                                    val entryColor = when {
-                                        log.isError -> MaterialTheme.colorScheme.error
-                                        log.message.startsWith("Cancelled ") -> Color(0xFFD97706)
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "[$dateFormatted]",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            fontFamily = FontFamily.Monospace,
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
-                                        )
-                                        Text(
-                                            text = log.message,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            color = entryColor,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                            val groupedLogs = remember(visibleLogs) {
+                                groupDropLogsByDate(visibleLogs, fullDateFormat)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                groupedLogs.forEach { (dateLabel, entries) ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 2.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CalendarToday,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = dateLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                            ) {
+                                                Text(
+                                                    text = if (entries.size == 1) "1 event" else "${entries.size} events",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+
+                                        entries.forEach { log ->
+                                            val timeFormatted = remember(log.timestampMs) { timeFormat.format(Date(log.timestampMs)) }
+                                            val msgLower = log.message.lowercase(Locale.US)
+                                            val (entryIcon, entryTint) = when {
+                                                log.isError || msgLower.startsWith("failed") ->
+                                                    Icons.Default.ErrorOutline to MaterialTheme.colorScheme.error
+                                                msgLower.startsWith("cancelled") ->
+                                                    Icons.Default.Cancel to Color(0xFFD97706)
+                                                msgLower.startsWith("received") ->
+                                                    Icons.Default.ArrowDownward to VaultEmerald
+                                                msgLower.startsWith("sent") || msgLower.contains("downloaded") ->
+                                                    Icons.Default.ArrowUpward to MaterialTheme.colorScheme.primary
+                                                else ->
+                                                    Icons.Default.WifiTethering to MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(
+                                                    0.5.dp,
+                                                    if (log.isError) MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                                ),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(24.dp)
+                                                            .clip(CircleShape)
+                                                            .background(entryTint.copy(alpha = 0.14f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = entryIcon,
+                                                            contentDescription = null,
+                                                            tint = entryTint,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = log.message,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (log.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                                    ) {
+                                                        Text(
+                                                            text = timeFormatted,
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                            fontFamily = FontFamily.Monospace,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 if (state.logs.size > 30) {
                                     TextButton(
                                         onClick = { showAllLogs = !showAllLogs },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Text(
                                             text = if (showAllLogs) "Show recent 30" else "Show all (${state.logs.size})",
@@ -983,6 +1126,11 @@ fun ArcaDropScreen(
         var textInput by remember { mutableStateOf(state.sharedText.orEmpty()) }
         AlertDialog(
             onDismissRequest = { showShareTextDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 560.dp),
             title = { Text(stringResource(R.string.drop_share_text), fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
@@ -1223,7 +1371,7 @@ private fun HotspotGuidanceBanner() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.WifiOff,
+                imageVector = Icons.Default.PortableWifiOff,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error
             )
@@ -1252,6 +1400,43 @@ private fun formatDropLiveElapsed(elapsedMs: Long): String {
     val mins = totalSec / 60L
     val secs = totalSec % 60L
     return "${mins}m ${secs}s"
+}
+
+private data class Quad<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)
+
+internal fun groupDropLogsByDate(
+    logs: List<com.Hrshd1eux.filemanager.core.drop.model.DropLogEntry>,
+    fullDateFormat: SimpleDateFormat,
+    nowMs: Long = System.currentTimeMillis()
+): List<Pair<String, List<com.Hrshd1eux.filemanager.core.drop.model.DropLogEntry>>> {
+    val todayCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val yesterdayCal = Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        add(Calendar.DAY_OF_YEAR, -1)
+    }
+    val entryCal = Calendar.getInstance()
+    val grouped = LinkedHashMap<String, MutableList<com.Hrshd1eux.filemanager.core.drop.model.DropLogEntry>>()
+
+    for (entry in logs.sortedByDescending { it.timestampMs }) {
+        entryCal.timeInMillis = entry.timestampMs
+        val sameYear = entryCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR)
+        val sameDayOfYear = entryCal.get(Calendar.DAY_OF_YEAR) == todayCal.get(Calendar.DAY_OF_YEAR)
+        val isYesterday = entryCal.get(Calendar.YEAR) == yesterdayCal.get(Calendar.YEAR) &&
+            entryCal.get(Calendar.DAY_OF_YEAR) == yesterdayCal.get(Calendar.DAY_OF_YEAR)
+
+        val label = when {
+            sameYear && sameDayOfYear -> "Today"
+            isYesterday -> "Yesterday"
+            else -> fullDateFormat.format(Date(entry.timestampMs))
+        }
+        grouped.getOrPut(label) { mutableListOf() }.add(entry)
+    }
+    return grouped.entries.map { it.key to it.value.toList() }
 }
 
 private fun formatDropEta(etaMs: Long?): String {

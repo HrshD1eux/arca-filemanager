@@ -16,10 +16,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -153,16 +155,28 @@ fun StorageNodeGridItem(
                         SelectionHaptics.playSelectionFeedback(context, view)
                         onToggleSelection()
                     },
+                    modifier = Modifier.align(Alignment.TopEnd)
+                )
+            } else if (onQuickActionClick != null) {
+                IconButton(
+                    onClick = onQuickActionClick,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(24.dp)
-                )
+                        .size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "More actions",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(top = 28.dp, bottom = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -172,6 +186,14 @@ fun StorageNodeGridItem(
                         .clip(RoundedCornerShape(10.dp))
                         .dragAndDropSource {
                             detectTapGestures(
+                                onTap = {
+                                    if (isSelectionMode) {
+                                        SelectionHaptics.playSelectionFeedback(context, view)
+                                        onToggleSelection()
+                                    } else {
+                                        onClick()
+                                    }
+                                },
                                 onLongPress = {
                                     val nodesToDrag = if (isSelected && isSelectionMode && allSelectedNodes.isNotEmpty()) {
                                         allSelectedNodes

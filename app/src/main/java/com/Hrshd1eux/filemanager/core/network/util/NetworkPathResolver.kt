@@ -53,11 +53,15 @@ object NetworkPathResolver {
     fun isRemote(node: StorageNode): Boolean = parseRemoteSpec(node) != null
 
     /**
-     * Normalizes a child path under a remote parent directory.
+     * Normalizes a child path under a remote parent directory and rejects traversal segments.
      */
     fun joinRemotePath(parentDir: String, childName: String): String {
-        val cleanParent = if (parentDir.endsWith("/")) parentDir.dropLast(1) else parentDir
-        val cleanChild = if (childName.startsWith("/")) childName.drop(1) else childName
-        return if (cleanParent.isEmpty()) "/$cleanChild" else "$cleanParent/$cleanChild"
+        val cleanParent = parentDir.replace('\\', '/').replace(Regex("/+"), "/").trimEnd('/')
+        val cleanChild = childName.replace('\\', '/').replace(Regex("/+"), "/").trimStart('/')
+        require(!cleanChild.split('/').any { it == ".." }) {
+            "Path traversal segment '..' is not allowed in remote path: $childName"
+        }
+        val combined = if (cleanParent.isEmpty()) "/$cleanChild" else "$cleanParent/$cleanChild"
+        return combined.replace(Regex("/+"), "/")
     }
 }

@@ -128,14 +128,17 @@ fun BulkPropertiesSheet(
                 Spacer(modifier = Modifier.width(14.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
+                    val itemsTitle = if (nodes.size == 1) "1 Selected Item" else "${nodes.size} Selected Items"
+                    val filesLabel = if (directFileCount == 1) "file" else "files"
+                    val foldersLabel = if (directFolderCount == 1) "folder" else "folders"
                     Text(
-                        text = "${nodes.size} Selected Items",
+                        text = itemsTitle,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "$directFileCount files, $directFolderCount folders",
+                        text = "$directFileCount $filesLabel, $directFolderCount $foldersLabel",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -158,7 +161,7 @@ fun BulkPropertiesSheet(
                 PropertyRow(
                     label = "Contains",
                     value = if (isCalculating) "Scanning contents..."
-                    else "$totalNestedFiles files, $totalNestedFolders folders"
+                    else "$totalNestedFiles ${if (totalNestedFiles == 1) "file" else "files"}, $totalNestedFolders ${if (totalNestedFolders == 1) "folder" else "folders"}"
                 )
             }
 

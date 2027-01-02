@@ -117,14 +117,23 @@ class TrashViewModel @JvmOverloads constructor(
     fun restoreMultiple(entriesToRestore: List<TrashEntry>) {
         viewModelScope.launch {
             _isOperating.value = true
-            var successCount = 0
+            val restoredIds = mutableSetOf<String>()
+            var failCount = 0
             for (entry in entriesToRestore) {
                 trashManager.restore(entry).onSuccess {
-                    successCount++
+                    restoredIds += entry.id
+                }.onFailure {
+                    failCount++
                 }
             }
-            _selectedIds.value = emptySet()
-            _userMessage.tryEmit("Restored $successCount file(s)")
+            _selectedIds.value = _selectedIds.value - restoredIds
+            val count = restoredIds.size
+            val msg = if (failCount > 0) {
+                "Restored $count ${if (count == 1) "file" else "files"} ($failCount failed)"
+            } else {
+                "Restored $count ${if (count == 1) "file" else "files"}"
+            }
+            _userMessage.tryEmit(msg)
             _isOperating.value = false
         }
     }

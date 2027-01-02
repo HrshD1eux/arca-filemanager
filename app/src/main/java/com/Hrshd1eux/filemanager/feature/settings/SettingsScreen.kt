@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,11 +31,12 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiTethering
 import com.Hrshd1eux.filemanager.BuildConfig
 import com.Hrshd1eux.filemanager.core.designsystem.ArcaSwitchDefaults
 import com.Hrshd1eux.filemanager.core.drop.model.DropHistoryRetention
@@ -285,7 +287,7 @@ fun SettingsScreen(
                     SettingsRow(
                         title = stringResource(R.string.settings_usage_access),
                         subtitle = if (hasUsageAccess) stringResource(R.string.settings_usage_access_granted) else stringResource(R.string.settings_usage_access_optional),
-                        icon = Icons.Default.Security,
+                        icon = Icons.Default.QueryStats,
                         onClick = {
                             if (!hasUsageAccess) {
                                 showUsageAccessDialog = true
@@ -300,7 +302,7 @@ fun SettingsScreen(
                     SettingsRow(
                         title = "ARCA Drop Transfer History",
                         subtitle = "Retention: ${arcaDropRetention.displayName}",
-                        icon = Icons.Default.Wifi,
+                        icon = Icons.Default.WifiTethering,
                         onClick = { showArcaDropHistoryDialog = true }
                     )
                 }
@@ -569,8 +571,9 @@ private fun SettingsRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -614,6 +617,7 @@ private fun SettingsToggleRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -640,7 +644,8 @@ private fun SettingsToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = ArcaSwitchDefaults.colors()
+            colors = ArcaSwitchDefaults.colors(),
+            modifier = Modifier.heightIn(min = 48.dp)
         )
     }
 }

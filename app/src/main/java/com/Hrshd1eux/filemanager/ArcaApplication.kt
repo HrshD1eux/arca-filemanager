@@ -7,6 +7,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.Hrshd1eux.filemanager.core.trash.worker.TrashAutoPurgeWorker
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,6 +26,7 @@ class ArcaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        runCatching { PDFBoxResourceLoader.init(applicationContext) }
         // Register remote storage bridge into offline operations core
         RemoteStorageOperatorRegistry.register(NetworkStorageOperator())
 

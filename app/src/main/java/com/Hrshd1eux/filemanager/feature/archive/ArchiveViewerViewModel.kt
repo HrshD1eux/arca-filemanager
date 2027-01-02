@@ -85,13 +85,36 @@ class ArchiveViewerViewModel @JvmOverloads constructor(
     private val _archiveProperties = MutableStateFlow<ArchiveProperties?>(null)
     val archiveProperties: StateFlow<ArchiveProperties?> = _archiveProperties.asStateFlow()
 
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
     private val _userMessage = MutableSharedFlow<String>()
     val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
+
+    @Volatile
+    private var lastExtractedDestinationPath: String? = null
+
+    fun consumeLastExtractedPath(): String? {
+        val path = lastExtractedDestinationPath
+        lastExtractedDestinationPath = null
+        return path
+    }
 
     private var archiveFile: File? = null
     private var allEntries: List<ArchiveEntry> = emptyList()
     private var currentVirtualPath: String = ""
     private var currentPassword: CharArray? = null
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+        if (_uiState.value is ArchiveViewerUiState.Success) {
+            updateVisibleState()
+        }
+    }
+
+    fun selectSingleEntry(entryPath: String) {
+        _selectedEntryPaths.value = setOf(entryPath)
+    }
 
     private fun isExtendedArchive(file: File?): Boolean {
         val ext = file?.extension?.lowercase() ?: return false
@@ -427,7 +450,9 @@ class ArchiveViewerViewModel @JvmOverloads constructor(
             activeJob = null
             result.onSuccess { count ->
                 val verifiedSuffix = if (verifyIntegrity) " (Verified ✓)" else ""
-                _userMessage.emit("Extracted $count items to ${destinationDir.name}$verifiedSuffix")
+                val msg = "Extracted $count items to ${destinationDir.name}$verifiedSuffix"
+                lastExtractedDestinationPath = destinationDir.absolutePath
+                _userMessage.emit(msg)
                 pendingExtraction = null
                 onComplete()
             }.onFailure { error ->
@@ -553,7 +578,9 @@ class ArchiveViewerViewModel @JvmOverloads constructor(
             result.onSuccess { count ->
                 clearSelection()
                 val verifiedSuffix = if (verifyIntegrity) " (Verified ✓)" else ""
-                _userMessage.emit("Extracted $count items to ${destinationDir.name}$verifiedSuffix")
+                val msg = "Extracted $count items to ${destinationDir.name}$verifiedSuffix"
+                lastExtractedDestinationPath = destinationDir.absolutePath
+                _userMessage.emit(msg)
                 pendingExtraction = null
                 onComplete()
             }.onFailure { error ->
@@ -739,8 +766,15 @@ class ArchiveViewerViewModel @JvmOverloads constructor(
     private fun updateVisibleState() {
         val file = archiveFile ?: return
 
-        // Filter direct children of currentVirtualPath
-        val directChildren = allEntries.filter { it.parentPath == currentVirtualPath }
+        val query = _searchQuery.value.trim()
+        // When search is active, search across all entries; otherwise show direct children of currentVirtualPath
+        val visibleChildren = if (query.isNotEmpty()) {
+            allEntries.filter {
+                it.name.contains(query, ignoreCase = true) || it.path.contains(query, ignoreCase = true)
+            }
+        } else {
+            allEntries.filter { it.parentPath == currentVirtualPath }
+        }
         val breadcrumbs = if (currentVirtualPath.isEmpty()) {
             emptyList()
         } else {
@@ -780,7 +814,7 @@ class ArchiveViewerViewModel @JvmOverloads constructor(
             archiveName = displayName,
             currentVirtualPath = currentVirtualPath,
             breadcrumbs = breadcrumbs,
-            items = directChildren,
+            items = visibleChildren,
             totalUncompressedBytes = totalUncompressed,
             totalCompressedBytes = totalCompressed,
             totalFilesCount = totalFiles,

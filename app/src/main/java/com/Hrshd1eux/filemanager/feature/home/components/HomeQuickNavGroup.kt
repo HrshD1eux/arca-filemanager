@@ -16,7 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
@@ -106,7 +106,7 @@ fun HomeQuickNavGroup(
             )
 
             QuickNavItemRow(
-                icon = Icons.Default.Language,
+                icon = Icons.Default.Lan,
                 iconTint = Color(0xFF00897B),
                 title = stringResource(R.string.nav_network),
                 badgeText = stringResource(R.string.badge_network_offline),

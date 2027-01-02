@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
@@ -25,7 +27,6 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Card
@@ -87,6 +88,8 @@ fun StorageNodeCompactItem(
     onToggleFavorite: () -> Unit,
     onCopyClick: () -> Unit,
     onMoveClick: () -> Unit,
+    onCutClick: (() -> Unit)? = null,
+    onStageCopyClick: (() -> Unit)? = null,
     onCompressClick: () -> Unit = {},
     onExtractClick: () -> Unit = {},
     onTestArchiveClick: () -> Unit = {},
@@ -269,8 +272,7 @@ fun StorageNodeCompactItem(
                             } else {
                                 showMenu = !showMenu
                             }
-                        },
-                        modifier = Modifier.size(28.dp)
+                        }
                     ) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
@@ -305,6 +307,30 @@ fun StorageNodeCompactItem(
                                 onMoveClick()
                             }
                         )
+                        if (onCutClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Cut") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onCutClick()
+                                }
+                            )
+                        }
+                        if (onStageCopyClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Stage Copy") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    onStageCopyClick()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_compress_zip)) },
                             leadingIcon = {
@@ -329,7 +355,7 @@ fun StorageNodeCompactItem(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_test_archive)) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.TaskAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
                                     showMenu = false

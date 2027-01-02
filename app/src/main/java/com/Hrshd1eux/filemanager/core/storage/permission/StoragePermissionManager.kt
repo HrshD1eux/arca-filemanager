@@ -21,7 +21,13 @@ object StoragePermissionManager {
      */
     fun hasAllFilesAccess(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+            try {
+                Environment.isExternalStorageManager()
+            } catch (_: IndexOutOfBoundsException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
         } else {
             val readGranted = ContextCompat.checkSelfPermission(
                 context,

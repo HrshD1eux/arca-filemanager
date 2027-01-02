@@ -97,6 +97,7 @@ class FileBrowserViewModel @JvmOverloads constructor(
     val activeOperation: StateFlow<QueuedOperation?> = operationManager.activeOperation
     val waitingQueue: StateFlow<List<QueuedOperation>> = operationManager.waitingQueue
     val completedHistory: StateFlow<List<QueuedOperation>> = operationManager.completedHistory
+    val operationCompletedEvents: SharedFlow<QueuedOperation> = operationManager.operationCompletedEvents
 
     val activeProgress: StateFlow<OperationProgress?> = operationManager.activeOperation
         .map { it?.progress }
@@ -722,7 +723,8 @@ class FileBrowserViewModel @JvmOverloads constructor(
                 )
                 when (val opResult = result.getOrThrow()) {
                     is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Success -> {
-                        _userMessage.emit("Deleted ${opResult.filesProcessed} items.")
+                        val count = opResult.filesProcessed
+                        _userMessage.emit(if (count == 1) "Deleted 1 item." else "Deleted $count items.")
                     }
                     is com.Hrshd1eux.filemanager.core.operations.model.OperationResult.Cancelled -> {
                         _userMessage.emit("Delete cancelled (${opResult.filesProcessed} deleted).")

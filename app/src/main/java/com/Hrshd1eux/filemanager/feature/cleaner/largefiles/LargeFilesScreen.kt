@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -178,7 +178,7 @@ fun LargeFilesScreen(
                                     text = { Text(stringResource(R.string.action_send_arca_drop)) },
                                     leadingIcon = {
                                         Icon(
-                                            Icons.Default.Wifi,
+                                            Icons.Default.WifiTethering,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary
                                         )

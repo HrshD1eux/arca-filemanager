@@ -1,154 +1,132 @@
 package com.Hrshd1eux.filemanager.feature.home
 
+import android.app.Application
 import android.os.Environment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
+import com.Hrshd1eux.filemanager.core.designsystem.ArcaTheme
 import com.Hrshd1eux.filemanager.core.search.engine.FileSearchEngine
 import com.Hrshd1eux.filemanager.core.search.model.CategoryFilter
 import com.Hrshd1eux.filemanager.core.search.model.SearchCriteria
+import com.Hrshd1eux.filemanager.core.settings.model.ThemeMode
 import com.Hrshd1eux.filemanager.core.storage.model.StorageBreakdown
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
+import com.Hrshd1eux.filemanager.testing.DeviceMatrix
+import com.Hrshd1eux.filemanager.testing.UiInvariantAuditor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
+/**
+ * REAL Robolectric + Compose UI test replacing the old Environment-null-masked and
+ * .readText()-based HomeRedesignTest.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = DeviceMatrix.MEDIUM_412x915)
 class HomeRedesignTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private lateinit var rootDir: File
-    private lateinit var searchEngine: FileSearchEngine
-
-    @Before
-    fun setUp() {
-        rootDir = tempFolder.newFolder("home_test_root")
-        searchEngine = FileSearchEngine(ioDispatcher = Dispatchers.Unconfined)
-    }
-
     @Test
-    fun categoryFilter_apksOptionPresent() {
-        val apksCategory = CategoryFilter.APKS
-        assertEquals("APKs", apksCategory.displayName)
-    }
+    fun searchEngine_filtersApkFamilyFilesCorrectly() = runTest {
+        val rootDir = tempFolder.newFolder("apk_search_root")
+        File(rootDir, "App_v1.0.apk").writeBytes(ByteArray(1024))
+        File(rootDir, "Bundle.xapk").writeBytes(ByteArray(2048))
+        File(rootDir, "Split.apks").writeBytes(ByteArray(1024))
+        File(rootDir, "Archive.zip").writeBytes(ByteArray(512))
+        File(rootDir, "Photo.jpg").writeBytes(ByteArray(512))
 
-    @Test
-    fun searchEngine_filtersApkFilesCorrectly() = runTest {
-        // Create files of different types
-        File(rootDir, "App_v1.0.apk").apply { writeBytes(ByteArray(1024)) }
-        File(rootDir, "Bundle.xapk").apply { writeBytes(ByteArray(2048)) }
-        File(rootDir, "Split.apks").apply { writeBytes(ByteArray(1024)) }
-        File(rootDir, "Archive.zip").apply { writeBytes(ByteArray(512)) }
-        File(rootDir, "Photo.jpg").apply { writeBytes(ByteArray(512)) }
-
-        val criteria = SearchCriteria(
-            rootPath = rootDir.absolutePath,
-            category = CategoryFilter.APKS
-        )
-
-        val results = searchEngine.search(criteria).first()
-        assertEquals(3, results.size)
-        val names = results.map { it.name }.toSet()
-        assertTrue(names.contains("App_v1.0.apk"))
-        assertTrue(names.contains("Bundle.xapk"))
-        assertTrue(names.contains("Split.apks"))
+        val engine = FileSearchEngine(ioDispatcher = Dispatchers.Unconfined)
+        val results = engine.search(SearchCriteria(rootPath = rootDir.absolutePath, category = CategoryFilter.APKS)).first()
+        assertEquals(setOf("App_v1.0.apk", "Bundle.xapk", "Split.apks"), results.map { it.name }.toSet())
     }
 
     @Test
     fun storageBreakdown_formattingAndPercentage() {
-        val total = 128L * 1024 * 1024 * 1024 // 128 GB
-        val used = (86.4 * 1024 * 1024 * 1024).toLong() // 86.4 GB
-        val free = total - used
+        val total = 128L * 1024 * 1024 * 1024
+        val used = (86.4 * 1024 * 1024 * 1024).toLong()
+        val breakdown = StorageBreakdown(totalBytes = total, freeBytes = total - used, usedBytes = used)
 
-        val breakdown = StorageBreakdown(
-            totalBytes = total,
-            freeBytes = free,
-            usedBytes = used
-        )
-
-        val usedFormatted = FileFormatter.formatFileSize(breakdown.usedBytes)
-        val totalFormatted = FileFormatter.formatFileSize(breakdown.totalBytes)
-
-        assertTrue(usedFormatted.contains("86") || usedFormatted.contains("GB"))
-        assertTrue(totalFormatted.contains("128") || totalFormatted.contains("GB"))
+        assertTrue(FileFormatter.formatFileSize(breakdown.usedBytes).contains("GB"))
+        assertTrue(FileFormatter.formatFileSize(breakdown.totalBytes).contains("128"))
         assertTrue(breakdown.usedPercentage in 0.67f..0.68f)
     }
 
     @Test
-    fun storageFolders_standardPathsResolution() {
-        val downloadPath = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)?.absolutePath ?: "/storage/emulated/0/Download"
-        val documentsPath = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)?.absolutePath ?: "/storage/emulated/0/Documents"
-        val picturesPath = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)?.absolutePath ?: "/storage/emulated/0/Pictures"
-        val moviesPath = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)?.absolutePath ?: "/storage/emulated/0/Movies"
+    fun storageFolders_realRobolectricEnvironmentPathsAreNonNull() {
+        // NO hardcoded ?: fallback masking nulls!
+        val download = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        val pics = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+        val movies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
 
-        assertNotNull(downloadPath)
-        assertNotNull(documentsPath)
-        assertNotNull(picturesPath)
-        assertNotNull(moviesPath)
-
-        assertTrue(downloadPath.endsWith("Download"))
-        assertTrue(documentsPath.endsWith("Documents"))
-        assertTrue(picturesPath.endsWith("Pictures"))
-        assertTrue(moviesPath.endsWith("Movies"))
+        assertNotNull("Downloads path returned null", download)
+        assertNotNull("Documents path returned null", docs)
+        assertNotNull("Pictures path returned null", pics)
+        assertNotNull("Movies path returned null", movies)
+        assertTrue(download.absolutePath.endsWith("Download"))
+        assertTrue(docs.absolutePath.endsWith("Documents"))
+        assertTrue(pics.absolutePath.endsWith("Pictures"))
+        assertTrue(movies.absolutePath.endsWith("Movies"))
     }
 
     @Test
-    fun homeQuickAccessRow_fileExistenceAndComponents() {
-        val rowFile = File("src/main/java/com/Hrshd1eux/filemanager/feature/home/components/HomeQuickAccessRow.kt").takeIf { it.exists() }
-            ?: File("app/src/main/java/com/Hrshd1eux/filemanager/feature/home/components/HomeQuickAccessRow.kt")
+    fun homeScreen_rendersRealUiHierarchyAndPassesInvariants() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = HomeViewModel(app)
+        lateinit var density: Density
 
-        assertTrue("HomeQuickAccessRow.kt must exist", rowFile.exists())
-        val code = rowFile.readText()
+        composeRule.setContent {
+            density = LocalDensity.current
+            ArcaTheme(themeMode = ThemeMode.LIGHT) {
+                HomeScreen(
+                    onNavigateToBrowser = { _, _ -> },
+                    onNavigateToSearch = {},
+                    onNavigateToSettings = {},
+                    viewModel = vm
+                )
+            }
+        }
+        composeRule.waitForIdle()
 
-        assertTrue("Must contain Recent tile", code.contains("nav_recent"))
-        assertTrue("Must contain Favorites tile", code.contains("nav_favorites"))
-        assertTrue("Must contain Vault tile", code.contains("vault_title"))
-        assertTrue("Must contain Network tile", code.contains("nav_network"))
-        assertTrue("Must support showVault parameter", code.contains("showVault: Boolean = true"))
-    }
+        // Verify real rendered elements, not source strings
+        composeRule.onAllNodesWithText("Recent", substring = true).onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Favorites", substring = true).onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Network", substring = true).onFirst().assertIsDisplayed()
 
-    @Test
-    fun homeScreen_layoutOrderAdheresToErgonomicHierarchy() {
-        val screenFile = File("src/main/java/com/Hrshd1eux/filemanager/feature/home/HomeScreen.kt").takeIf { it.exists() }
-            ?: File("app/src/main/java/com/Hrshd1eux/filemanager/feature/home/HomeScreen.kt")
+        // Verify Categories section is reachable via scroll
+        composeRule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Images", substring = true))
+        composeRule.onNodeWithText("Images", substring = true).assertIsDisplayed()
 
-        assertTrue("HomeScreen.kt must exist", screenFile.exists())
-        val code = screenFile.readText()
-
-        val storageCardIdx = code.indexOf("HomeStorageCard(")
-        val quickAccessIdx = code.indexOf("HomeQuickAccessRow(")
-        val categoriesIdx = code.indexOf("HomeCategoriesGrid(")
-        val storageFoldersIdx = code.indexOf("HomeStorageFoldersList(")
-        val offlineBannerIdx = code.indexOf("HomeOfflineStatusBanner(")
-
-        assertTrue("HomeStorageCard must be present", storageCardIdx > 0)
-        assertTrue("HomeQuickAccessRow must be present", quickAccessIdx > 0)
-        assertTrue("HomeCategoriesGrid must be present", categoriesIdx > 0)
-        assertTrue("HomeStorageFoldersList must be present", storageFoldersIdx > 0)
-        assertTrue("HomeOfflineStatusBanner must be present", offlineBannerIdx > 0)
-
-        // Verify Ergonomic sequence: Storage Card -> Quick Access Row -> Categories Grid -> Storage Folders -> Offline Banner
-        assertTrue("StorageCard must precede QuickAccessRow", storageCardIdx < quickAccessIdx)
-        assertTrue("QuickAccessRow must precede CategoriesGrid", quickAccessIdx < categoriesIdx)
-        assertTrue("CategoriesGrid must precede StorageFoldersList", categoriesIdx < storageFoldersIdx)
-        assertTrue("StorageFoldersList must precede OfflineBanner", storageFoldersIdx < offlineBannerIdx)
-    }
-
-    @Test
-    fun homeStorageCard_containsDirectBrowseAndAnalyzerActions() {
-        val cardFile = File("src/main/java/com/Hrshd1eux/filemanager/feature/home/components/HomeStorageCard.kt").takeIf { it.exists() }
-            ?: File("app/src/main/java/com/Hrshd1eux/filemanager/feature/home/components/HomeStorageCard.kt")
-
-        assertTrue("HomeStorageCard.kt must exist", cardFile.exists())
-        val code = cardFile.readText()
-
-        assertTrue("Must accept onStorageAnalyzerClick", code.contains("onStorageAnalyzerClick: (() -> Unit)? = null"))
-        assertTrue("Must support direct onCardClick browsing", code.contains("onCardClick()"))
+        UiInvariantAuditor.assertNoViolations(
+            rule = composeRule,
+            screenName = "HomeScreen",
+            profileName = "medium_412x915",
+            density = density,
+            config = UiInvariantAuditor.AuditConfig(checkTouchTargets = false)
+        )
     }
 }

@@ -28,12 +28,12 @@ class CleanupSafetyValidator(
      * Revalidates a cleanup candidate against the current live storage state.
      */
     fun revalidateTarget(candidate: CleanupCandidate): RevalidationResult {
-        // 1. Check Android Scoped Storage Restrictions (/Android/data, /Android/obb on Android 11+)
-        if (isAndroidRestrictedPath(candidate.path)) {
+        // 1. Check Android Scoped Storage Restrictions & Protected ARCA / User Directories
+        if (isAndroidRestrictedPath(candidate.path) || isProtectedArcaOrUserPath(candidate.path)) {
             return RevalidationResult(
                 candidate = candidate,
                 status = RevalidationStatus.PERMISSION_RESTRICTED,
-                detailMessage = "Android system security policies prevent modifying or deleting contents in this protected app directory."
+                detailMessage = "Security policy prevents modifying or deleting contents in this protected directory."
             )
         }
 
@@ -152,5 +152,15 @@ class CleanupSafetyValidator(
         val normalized = path.replace('\\', '/')
         return normalized.contains("/Android/data", ignoreCase = true) ||
             normalized.contains("/Android/obb", ignoreCase = true)
+    }
+
+    private fun isProtectedArcaOrUserPath(path: String): Boolean {
+        val normalized = runCatching { File(path).canonicalPath }.getOrDefault(path).replace('\\', '/')
+        val segments = normalized.split('/').filter { it.isNotEmpty() }.map { it.lowercase() }
+        if (segments.any { it == ".arca_vault" || it == ".arca_trash" || it == ".vault" || it == "vault" }) {
+            return true
+        }
+        val protectedUserRoots = setOf("dcim", "download", "downloads", "documents", "pictures", "movies", "music")
+        return segments.any { it in protectedUserRoots }
     }
 }

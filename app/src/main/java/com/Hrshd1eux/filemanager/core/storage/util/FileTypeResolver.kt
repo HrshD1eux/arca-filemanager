@@ -200,4 +200,28 @@ object FileTypeResolver {
     fun isDocument(fileName: String): Boolean {
         return fileName.substringAfterLast('.', "").lowercase() in documentExtensions
     }
+
+    /**
+     * Strips single or compound archive extensions (e.g. .tar.gz, .tar.bz2, .7z.001, .zip)
+     * so default extract subfolders match user expectations cleanly.
+     */
+    fun stripArchiveExtension(fileName: String): String {
+        val trimmed = fileName.trim()
+        val lower = trimmed.lowercase()
+        val compoundSuffixes = listOf(
+            ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.z", ".tar.zst", ".tar.lz4",
+            ".tgz", ".tbz2", ".txz", ".taz"
+        )
+        for (suffix in compoundSuffixes) {
+            if (lower.endsWith(suffix)) {
+                return trimmed.dropLast(suffix.length).ifBlank { trimmed }
+            }
+        }
+        if (lower.matches(Regex("""^.*\.(7z|zip|rar)\.\d{3}$"""))) {
+            val beforeVolume = trimmed.substringBeforeLast('.')
+            return beforeVolume.substringBeforeLast('.').ifBlank { trimmed }
+        }
+        val dotIdx = trimmed.lastIndexOf('.')
+        return if (dotIdx > 0) trimmed.substring(0, dotIdx) else trimmed
+    }
 }

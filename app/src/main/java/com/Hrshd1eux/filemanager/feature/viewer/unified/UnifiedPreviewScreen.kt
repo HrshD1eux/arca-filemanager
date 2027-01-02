@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -109,8 +110,15 @@ fun UnifiedPreviewScreen(
     val textSearchMatches by viewModel.textSearchMatches.collectAsStateWithLifecycle()
     val activeTextMatchIndex by viewModel.activeTextMatchIndex.collectAsStateWithLifecycle()
 
+    val isPdfSearchVisible by viewModel.isPdfSearchVisible.collectAsStateWithLifecycle()
+    val pdfSearchQuery by viewModel.pdfSearchQuery.collectAsStateWithLifecycle()
+    val pdfSearchCaseSensitive by viewModel.pdfSearchCaseSensitive.collectAsStateWithLifecycle()
+    val pdfSearchMatches by viewModel.pdfSearchMatches.collectAsStateWithLifecycle()
+    val activePdfMatchIndex by viewModel.activePdfMatchIndex.collectAsStateWithLifecycle()
+
     var showControls by remember { mutableStateOf(true) }
     var showTextOptionsMenu by remember { mutableStateOf(false) }
+    var showPdfTextSheet by remember { mutableStateOf(false) }
     var inspectedNode by remember { mutableStateOf<StorageNode?>(null) }
     var nodeToDelete by remember { mutableStateOf<StorageNode?>(null) }
     var showCopyPicker by remember { mutableStateOf(false) }
@@ -118,8 +126,9 @@ fun UnifiedPreviewScreen(
     var apkToInstall by remember { mutableStateOf<File?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    BackHandler(enabled = isTextSearchVisible) {
-        viewModel.closeTextSearch()
+    BackHandler(enabled = isTextSearchVisible || isPdfSearchVisible) {
+        if (isTextSearchVisible) viewModel.closeTextSearch()
+        if (isPdfSearchVisible) viewModel.closePdfSearch()
     }
 
     LaunchedEffect(initialPath, categoryName, directoryPath) {
@@ -160,6 +169,8 @@ fun UnifiedPreviewScreen(
 
     val isTextMode = previewType == PreviewType.TEXT
     val textReadyState = previewState as? PreviewState.TextReady
+    val isPdfMode = previewType == PreviewType.PDF
+    val pdfReadyState = previewState as? PreviewState.PdfReady
 
     val topBarComposable: @Composable () -> Unit = {
         UnifiedTopBar(
@@ -174,7 +185,32 @@ fun UnifiedPreviewScreen(
             },
             isDarkOverlay = isMediaMode,
             customActions = {
-                if (isTextMode) {
+                if (isPdfMode) {
+                    IconButton(
+                        onClick = { showPdfTextSheet = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TextFields,
+                            contentDescription = "Select page text"
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (isPdfSearchVisible) viewModel.closePdfSearch()
+                            else viewModel.openPdfSearch()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search PDF",
+                            tint = if (isPdfSearchVisible) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                } else if (isTextMode) {
                     IconButton(
                         onClick = {
                             if (isTextSearchVisible) viewModel.closeTextSearch()
@@ -307,6 +343,63 @@ fun UnifiedPreviewScreen(
                 modifier = Modifier.weight(1f)
             )
             bottomBarComposable()
+        }
+    } else if (isPdfMode && pdfReadyState != null) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .imePadding()
+        ) {
+            AnimatedVisibility(visible = showControls || isPdfSearchVisible) {
+                topBarComposable()
+            }
+            AnimatedVisibility(visible = isPdfSearchVisible) {
+                TextSearchBar(
+                    query = pdfSearchQuery,
+                    caseSensitive = pdfSearchCaseSensitive,
+                    matchCount = pdfSearchMatches.size,
+                    activeMatchIndex = activePdfMatchIndex,
+                    isTruncated = false,
+                    previewedLines = pdfReadyState.pageCount,
+                    totalLines = pdfReadyState.pageCount,
+                    onQueryChange = { viewModel.updatePdfSearchQuery(it) },
+                    onToggleCaseSensitive = { viewModel.togglePdfSearchCaseSensitive() },
+                    onPreviousMatch = { viewModel.previousPdfSearchMatch() },
+                    onNextMatch = { viewModel.nextPdfSearchMatch() },
+                    onClose = { viewModel.closePdfSearch() }
+                )
+            }
+            PdfPreviewContent(
+                file = pdfReadyState.file,
+                pageCount = pdfReadyState.pageCount,
+                currentPageIndex = pdfReadyState.currentPageIndex,
+                currentPageBitmap = pdfReadyState.currentPageBitmap,
+                onPreviousPage = { viewModel.previousPdfPage() },
+                onNextPage = { viewModel.nextPdfPage() },
+                pageMetrics = pdfReadyState.pageMetrics,
+                renderedPages = pdfReadyState.renderedPages,
+                pageTextLayers = pdfReadyState.pageTextLayers,
+                searchMatches = pdfSearchMatches,
+                activeMatchIndex = activePdfMatchIndex,
+                showReaderTextSheet = showPdfTextSheet,
+                onDismissReaderTextSheet = { showPdfTextSheet = false },
+                onOpenReaderTextSheet = { showPdfTextSheet = true },
+                onRequestPageRender = { pageIndex, maxDim ->
+                    viewModel.requestPdfPageRender(pageIndex, maxDim)
+                },
+                onRequestPageText = { pageIndex ->
+                    viewModel.requestPdfPageText(pageIndex)
+                },
+                onVisiblePageChanged = { pageIdx ->
+                    viewModel.updateVisiblePdfPage(pageIdx)
+                },
+                onTapCanvas = { showControls = !showControls },
+                modifier = Modifier.weight(1f)
+            )
+            AnimatedVisibility(visible = showControls) {
+                bottomBarComposable()
+            }
         }
     } else {
         Box(

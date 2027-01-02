@@ -247,8 +247,10 @@ class VaultBackupEngine(
             var entry: ZipEntry? = zis.nextEntry
             while (entry != null) {
                 val destFile = File(targetDir, entry.name)
-                // Path traversal protection
-                if (!destFile.canonicalPath.startsWith(targetDir.canonicalPath)) {
+                // Path traversal protection (strict separator boundary avoids sibling-prefix escape)
+                val destCanon = destFile.canonicalPath
+                val rootCanon = targetDir.canonicalPath
+                if (destCanon != rootCanon && !destCanon.startsWith(rootCanon + File.separator)) {
                     throw SecurityException("Malicious path in backup archive: ${entry.name}")
                 }
 

@@ -140,8 +140,7 @@ fun StagedTransferFloatingBar(
                 Spacer(modifier = Modifier.width(4.dp))
 
                 IconButton(
-                    onClick = onCancel,
-                    modifier = Modifier.size(36.dp)
+                    onClick = onCancel
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,

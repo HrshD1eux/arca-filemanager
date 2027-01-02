@@ -147,7 +147,7 @@ class FileOperationJournalRepository(
     override suspend fun recordOperationStarted(entry: OperationJournalEntry): Unit = withContext(ioDispatcher) {
         mutex.withLock {
             val sanitized = sanitizeVaultEntry(entry)
-            writeEntryFile(File(activeDir, "${sanitized.id}.json"), sanitized)
+            writeEntryFile(resolveJournalFile(activeDir, sanitized.id), sanitized)
         }
     }
 
@@ -158,7 +158,7 @@ class FileOperationJournalRepository(
         sha256: String?
     ): Unit = withContext(ioDispatcher) {
         mutex.withLock {
-            val file = File(activeDir, "$operationId.json")
+            val file = resolveJournalFileOrNull(activeDir, operationId) ?: return@withContext
             if (!file.exists()) return@withContext
 
             val current = readEntryFile(file) ?: return@withContext
@@ -208,7 +208,7 @@ class FileOperationJournalRepository(
         relativePath: String
     ): Unit = withContext(ioDispatcher) {
         mutex.withLock {
-            val file = File(activeDir, "$operationId.json")
+            val file = resolveJournalFileOrNull(activeDir, operationId) ?: return@withContext
             if (!file.exists()) return@withContext
 
             val current = readEntryFile(file) ?: return@withContext
@@ -231,7 +231,7 @@ class FileOperationJournalRepository(
         reason: String
     ): Unit = withContext(ioDispatcher) {
         mutex.withLock {
-            val file = File(activeDir, "$operationId.json")
+            val file = resolveJournalFileOrNull(activeDir, operationId) ?: return@withContext
             if (!file.exists()) return@withContext
 
             val current = readEntryFile(file) ?: return@withContext
@@ -246,7 +246,7 @@ class FileOperationJournalRepository(
 
     override suspend fun recordOperationCompleted(operationId: String): Unit = withContext(ioDispatcher) {
         mutex.withLock {
-            val activeFile = File(activeDir, "$operationId.json")
+            val activeFile = resolveJournalFileOrNull(activeDir, operationId) ?: return@withContext
             if (!activeFile.exists()) return@withContext
 
             val current = readEntryFile(activeFile) ?: return@withContext
@@ -256,7 +256,7 @@ class FileOperationJournalRepository(
             )
 
             // Move to history
-            val historyFile = File(historyDir, "$operationId.json")
+            val historyFile = resolveJournalFile(historyDir, operationId)
             writeEntryFile(historyFile, completed)
             activeFile.delete()
         }
@@ -264,7 +264,7 @@ class FileOperationJournalRepository(
 
     override suspend fun recordOperationDiscarded(operationId: String): Unit = withContext(ioDispatcher) {
         mutex.withLock {
-            val activeFile = File(activeDir, "$operationId.json")
+            val activeFile = resolveJournalFileOrNull(activeDir, operationId) ?: return@withContext
             if (!activeFile.exists()) return@withContext
 
             val current = readEntryFile(activeFile) ?: return@withContext
@@ -273,7 +273,7 @@ class FileOperationJournalRepository(
                 lastUpdated = System.currentTimeMillis()
             )
 
-            val historyFile = File(historyDir, "$operationId.json")
+            val historyFile = resolveJournalFile(historyDir, operationId)
             writeEntryFile(historyFile, discarded)
             activeFile.delete()
         }
@@ -307,18 +307,18 @@ class FileOperationJournalRepository(
 
     override suspend fun getEntry(operationId: String): OperationJournalEntry? = withContext(ioDispatcher) {
         mutex.withLock {
-            val activeFile = File(activeDir, "$operationId.json")
-            if (activeFile.exists()) return@withContext readEntryFile(activeFile)
-            val historyFile = File(historyDir, "$operationId.json")
-            if (historyFile.exists()) return@withContext readEntryFile(historyFile)
+            val activeFile = resolveJournalFileOrNull(activeDir, operationId)
+            if (activeFile != null && activeFile.exists()) return@withContext readEntryFile(activeFile)
+            val historyFile = resolveJournalFileOrNull(historyDir, operationId)
+            if (historyFile != null && historyFile.exists()) return@withContext readEntryFile(historyFile)
             null
         }
     }
 
     override suspend fun deleteEntry(operationId: String): Unit = withContext(ioDispatcher) {
         mutex.withLock {
-            File(activeDir, "$operationId.json").delete()
-            File(historyDir, "$operationId.json").delete()
+            resolveJournalFileOrNull(activeDir, operationId)?.delete()
+            resolveJournalFileOrNull(historyDir, operationId)?.delete()
         }
     }
 
@@ -394,5 +394,26 @@ class FileOperationJournalRepository(
             metadata = sanitizedMetadata,
             items = sanitizedItems
         )
+    }
+
+    private fun resolveJournalFile(baseDir: File, operationId: String): File {
+        require(SAFE_ID_REGEX.matches(operationId)) {
+            "Invalid journal operationId '$operationId'"
+        }
+        val candidate = File(baseDir, "$operationId.json")
+        val canonicalBase = baseDir.canonicalFile
+        val canonicalTarget = candidate.canonicalFile
+        require(canonicalTarget.parentFile == canonicalBase) {
+            "Journal path traversal rejected for '$operationId'"
+        }
+        return candidate
+    }
+
+    private fun resolveJournalFileOrNull(baseDir: File, operationId: String): File? {
+        return runCatching { resolveJournalFile(baseDir, operationId) }.getOrNull()
+    }
+
+    private companion object {
+        private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,128}$")
     }
 }

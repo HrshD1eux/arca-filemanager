@@ -28,6 +28,7 @@ object FileFormatter {
 
     fun formatExactBytes(bytes: Long): String {
         if (bytes <= 0L) return "0 bytes"
+        if (bytes == 1L) return "1 byte"
         val formatted = NumberFormat.getNumberInstance(Locale.US).format(bytes)
         return "$formatted bytes"
     }

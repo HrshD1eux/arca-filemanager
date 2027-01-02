@@ -279,6 +279,7 @@ class ChecksumEngine(
                 val algo = when {
                     algoName.contains("256") -> ChecksumAlgorithm.SHA_256
                     algoName.contains("512") -> ChecksumAlgorithm.SHA_512
+                    algoName.contains("SHA1", ignoreCase = true) || algoName.contains("SHA-1", ignoreCase = true) -> ChecksumAlgorithm.SHA_1
                     algoName.contains("MD5", ignoreCase = true) -> ChecksumAlgorithm.MD5
                     algoName.contains("CRC", ignoreCase = true) -> ChecksumAlgorithm.CRC32
                     else -> null
@@ -292,6 +293,7 @@ class ChecksumEngine(
                     val algo = when (hash.length) {
                         8 -> ChecksumAlgorithm.CRC32
                         32 -> ChecksumAlgorithm.MD5
+                        40 -> ChecksumAlgorithm.SHA_1
                         64 -> ChecksumAlgorithm.SHA_256
                         128 -> ChecksumAlgorithm.SHA_512
                         else -> null

@@ -28,14 +28,27 @@ android {
         versionName = dynamicVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["clearPackageData"] = "true"
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
     testOptions {
+        execution = "ANDROIDX_TEST_ORCHESTRATOR"
+        animationsDisabled = true
         unitTests {
             isReturnDefaultValues = true
+            isIncludeAndroidResources = true
+            all {
+                it.maxHeapSize = "3072m"
+                it.forkEvery = 6L
+                it.jvmArgs("-Drobolectric.logging.enabled=false")
+                it.testLogging {
+                    events("failed", "skipped")
+                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.SHORT
+                }
+            }
         }
     }
 
@@ -98,12 +111,6 @@ android {
         buildConfig = true
     }
 
-    testOptions {
-        unitTests.all {
-            it.maxHeapSize = "2048m"
-        }
-    }
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -140,17 +147,33 @@ dependencies {
     implementation(libs.junrar)
     implementation(libs.zip4j)
     implementation(libs.isofilereader)
+    implementation(libs.pdfbox.android)
 
     // Background WorkManager
     implementation(libs.androidx.work.runtime.ktx)
 
-    // Testing
+    // Testing (Tier 1 JVM + Tier 2 Robolectric/Compose UI + Tier 3 Instrumented E2E)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.turbine)
+    testImplementation(libs.mockk)
+    testImplementation(libs.androidx.work.testing)
+    testImplementation(libs.androidx.junit)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(libs.androidx.test.uiautomator)
+    androidTestImplementation(libs.androidx.work.testing)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestUtil(libs.androidx.test.orchestrator)
+
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

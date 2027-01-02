@@ -91,7 +91,7 @@ fun PrivacyStatementScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_cancel)
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     }
                 },

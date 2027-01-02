@@ -21,13 +21,14 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -74,6 +75,8 @@ fun SelectionBottomBar(
     onRename: () -> Unit,
     onProperties: () -> Unit,
     onOpenWith: (() -> Unit)? = null,
+    onCut: (() -> Unit)? = null,
+    onStageCopy: (() -> Unit)? = null,
     onPlay: (() -> Unit)? = null,
     onCompare: (() -> Unit)? = null,
     onSendViaArcaDrop: (() -> Unit)? = null,
@@ -259,6 +262,38 @@ fun SelectionBottomBar(
                             }
                         )
 
+                        if (onCut != null) {
+                            DropdownMenuItem(
+                                text = { Text("Cut") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCut,
+                                        contentDescription = "Cut"
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onCut()
+                                }
+                            )
+                        }
+
+                        if (onStageCopy != null) {
+                            DropdownMenuItem(
+                                text = { Text("Stage Copy") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Stage Copy"
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onStageCopy()
+                                }
+                            )
+                        }
+
                         // Share
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_share)) },
@@ -280,7 +315,7 @@ fun SelectionBottomBar(
                                 text = { Text(stringResource(R.string.action_send_arca_drop)) },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Wifi,
+                                        imageVector = Icons.Default.WifiTethering,
                                         contentDescription = stringResource(R.string.action_send_arca_drop),
                                         tint = MaterialTheme.colorScheme.primary
                                     )

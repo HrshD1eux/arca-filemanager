@@ -85,8 +85,9 @@ class ArcaDropManager private constructor() {
     fun addFilePaths(paths: List<String>) {
         if (paths.isEmpty()) return
         val nodes = paths.mapNotNull { raw ->
+            if (PathJumpResolver.isProtectedVaultPath(raw)) return@mapNotNull null
             val f = File(raw)
-            if (f.exists()) {
+            if (f.exists() && !f.isHidden && !f.name.startsWith(".")) {
                 StorageNode(
                     id = f.absolutePath,
                     name = f.name,
@@ -108,7 +109,7 @@ class ArcaDropManager private constructor() {
         for (node in nodes) {
             if (PathJumpResolver.isProtectedVaultPath(node.path)) continue
             val rootFile = File(node.path)
-            if (!rootFile.exists()) continue
+            if (!rootFile.exists() || rootFile.isHidden || rootFile.name.startsWith(".")) continue
 
             if (rootFile.isFile) {
                 newItems.add(fileToTransferItem(rootFile, rootFile.name))
@@ -128,12 +129,17 @@ class ArcaDropManager private constructor() {
         }
 
         if (newItems.isEmpty()) return
+        val deduplicatedIncoming = newItems.distinctBy { it.file?.absolutePath ?: it.id }
+        var addedCount = 0
         _state.update { current ->
             val existingPaths = current.sharedItems.mapNotNull { it.file?.absolutePath }.toSet()
-            val uniqueAdded = newItems.filter { it.file?.absolutePath !in existingPaths }
-            current.copy(sharedItems = current.sharedItems + uniqueAdded)
+            val uniqueAdded = deduplicatedIncoming.filter { it.file?.absolutePath !in existingPaths }
+            addedCount = uniqueAdded.size
+            if (uniqueAdded.isEmpty()) current else current.copy(sharedItems = current.sharedItems + uniqueAdded)
         }
-        appendLog("Queued ${newItems.size} item(s) for transfer", false)
+        if (addedCount > 0) {
+            appendLog("Queued $addedCount item(s) for transfer", false)
+        }
     }
 
     fun stageExternalUris(context: Context, uris: List<Uri>) {

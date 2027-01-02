@@ -2247,13 +2247,23 @@ object ArcaDropHtmlPortal {
             when (ch) {
                 '\\' -> sb.append("\\\\")
                 '"' -> sb.append("\\\"")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
                 '\n' -> sb.append("\\n")
                 '\r' -> sb.append("\\r")
                 '\t' -> sb.append("\\t")
                 '<' -> sb.append("\\u003C")
                 '>' -> sb.append("\\u003E")
                 '&' -> sb.append("\\u0026")
-                else -> sb.append(ch)
+                '\u2028' -> sb.append("\\u2028")
+                '\u2029' -> sb.append("\\u2029")
+                else -> {
+                    if (ch.code < 0x20) {
+                        sb.append("\\u%04X".format(ch.code))
+                    } else {
+                        sb.append(ch)
+                    }
+                }
             }
         }
         return sb.toString()

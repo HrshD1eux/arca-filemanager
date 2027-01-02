@@ -49,10 +49,15 @@ class ArchiveSecurityAuditSuiteTest {
     }
 
     @Test
-    fun leadingSlash_isSanitizedToExtractSafelyInsideDestination() {
+    fun leadingSlash_isRejectedByResolveAndSanitizedInNameCheck() {
         val destDir = tempFolder.newFolder("safe_extract_root2")
-        val sanitized = ArchiveSafetyGuard.resolveAndValidateTarget("/safe_folder/file.txt", destDir)
-        assertTrue(sanitized.canonicalPath.startsWith(destDir.canonicalPath))
+        assertThrows(PathTraversalException::class.java) {
+            ArchiveSafetyGuard.resolveAndValidateTarget("/safe_folder/file.txt", destDir)
+        }
+        assertEquals(
+            "safe_folder/file.txt",
+            ArchiveSafetyGuard.sanitizeAndValidateEntryName("/safe_folder/file.txt")
+        )
     }
 
     @Test

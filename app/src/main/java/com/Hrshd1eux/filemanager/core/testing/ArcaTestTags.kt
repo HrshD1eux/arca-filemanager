@@ -1,0 +1,92 @@
+package com.Hrshd1eux.filemanager.core.testing
+
+/**
+ * Shared compile-time semantics/testTag constants used across JVM Robolectric UI tests
+ * and Android instrumented E2E tests. Zero runtime overhead and zero visual impact.
+ */
+object ArcaTestTags {
+    // Global / Navigation
+    const val NAV_HOST_ROOT = "arca_nav_host_root"
+    const val APP_LOCK_OVERLAY = "app_lock_overlay"
+    const val APP_LOCK_PIN_DISPLAY = "app_lock_pin_display"
+    const val APP_LOCK_ERROR = "app_lock_error"
+    const val AUDIO_MINI_PLAYER = "audio_mini_player"
+    const val AUDIO_MODAL_SHEET = "audio_modal_sheet"
+
+    // Home
+    const val HOME_SCREEN = "home_screen"
+    const val HOME_STORAGE_CARD = "home_storage_card"
+    const val HOME_ANALYZER_BUTTON = "home_analyzer_button"
+    const val HOME_QUICK_ACCESS_ROW = "home_quick_access_row"
+    const val HOME_CATEGORIES_GRID = "home_categories_grid"
+    const val HOME_STORAGE_FOLDERS = "home_storage_folders"
+    const val HOME_OFFLINE_BANNER = "home_offline_banner"
+    const val HOME_SEARCH_BUTTON = "home_search_button"
+    const val HOME_SETTINGS_BUTTON = "home_settings_button"
+
+    // File Browser
+    const val BROWSER_SCREEN = "browser_screen"
+    const val BROWSER_LIST = "browser_list"
+    const val BROWSER_BREADCRUMBS = "browser_breadcrumbs"
+    const val BROWSER_TAB_BAR = "browser_tab_bar"
+    const val BROWSER_DUAL_PANE = "browser_dual_pane"
+    const val BROWSER_FAB_NEW_FOLDER = "browser_fab_new_folder"
+    const val BROWSER_OVERFLOW_MENU = "browser_overflow_menu"
+    const val BROWSER_SELECTION_BAR = "browser_selection_bar"
+    const val BROWSER_STAGED_MOVE_BAR = "browser_staged_move_bar"
+    const val BROWSER_STAGED_TRANSFER_BAR = "browser_staged_transfer_bar"
+    const val BROWSER_EMPTY_STATE = "browser_empty_state"
+    const val BROWSER_PERMISSION_STATE = "browser_permission_state"
+
+    // Common Dialogs / Sheets
+    const val DIALOG_CONFIRM = "dialog_confirm"
+    const val DIALOG_CANCEL = "dialog_cancel"
+    const val DIALOG_INPUT = "dialog_input"
+    const val DELETE_CONFIRM_DIALOG = "delete_confirm_dialog"
+    const val BULK_DELETE_CONFIRM_DIALOG = "bulk_delete_confirm_dialog"
+    const val RENAME_DIALOG = "rename_dialog"
+    const val BATCH_RENAME_DIALOG = "batch_rename_dialog"
+    const val CREATE_FOLDER_DIALOG = "create_folder_dialog"
+    const val FILE_CONFLICT_DIALOG = "file_conflict_dialog"
+    const val DESTINATION_PICKER_DIALOG = "destination_picker_dialog"
+    const val QUICK_ACTION_SHEET = "quick_action_sheet"
+    const val SORT_SHEET = "sort_sheet"
+    const val COMPRESS_DIALOG = "compress_dialog"
+    const val EXTRACT_SHEET = "extract_sheet"
+    const val PASSWORD_PROMPT_DIALOG = "password_prompt_dialog"
+    const val PROPERTIES_SHEET = "properties_sheet"
+    const val CHECKSUM_DIALOG = "checksum_dialog"
+    const val OPERATIONS_QUEUE_SHEET = "operations_queue_sheet"
+
+    // Trash / Vault / Category / Search / Settings / About / Privacy
+    const val TRASH_SCREEN = "trash_screen"
+    const val TRASH_EMPTY_BUTTON = "trash_empty_button"
+    const val VAULT_SCREEN = "vault_screen"
+    const val VAULT_CREATE_SETUP = "vault_create_setup"
+    const val VAULT_UNLOCK_VIEW = "vault_unlock_view"
+    const val VAULT_CALC_DISPLAY = "vault_calc_display"
+    const val CATEGORY_SCREEN = "category_screen"
+    const val SEARCH_SCREEN = "search_screen"
+    const val SEARCH_INPUT = "search_input"
+    const val SETTINGS_SCREEN = "settings_screen"
+    const val ABOUT_SCREEN = "about_screen"
+    const val PRIVACY_SCREEN = "privacy_screen"
+    const val BACKUP_SCREEN = "backup_screen"
+    const val CLEANER_SCREEN = "cleaner_screen"
+    const val DUPLICATES_SCREEN = "duplicates_screen"
+    const val LARGE_FILES_SCREEN = "large_files_screen"
+    const val INSTALLED_APPS_SCREEN = "installed_apps_screen"
+    const val ARCHIVE_VIEWER_SCREEN = "archive_viewer_screen"
+    const val ARCA_DROP_SCREEN = "arca_drop_screen"
+    const val FTP_SERVER_SCREEN = "ftp_server_screen"
+    const val NETWORK_SCREEN = "network_screen"
+    const val NETWORK_BROWSER_SCREEN = "network_browser_screen"
+    const val NETWORK_DIAGNOSTICS_SCREEN = "network_diagnostics_screen"
+    const val SECURITY_CENTER_SCREEN = "security_center_screen"
+    const val FAVORITES_SCREEN = "favorites_screen"
+    const val RECENT_SCREEN = "recent_screen"
+    const val IMAGE_VIEWER_SCREEN = "image_viewer_screen"
+    const val IMAGE_VIEWER_PAGER = "image_viewer_pager"
+    const val VIDEO_VIEWER_SCREEN = "video_viewer_screen"
+    const val UNIFIED_PREVIEW_SCREEN = "unified_preview_screen"
+}

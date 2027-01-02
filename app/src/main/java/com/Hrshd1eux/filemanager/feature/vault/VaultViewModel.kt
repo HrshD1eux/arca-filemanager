@@ -26,15 +26,21 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
-class VaultViewModel(application: Application) : AndroidViewModel(application) {
+class VaultViewModel @JvmOverloads constructor(
+    application: Application,
+    private val injectedVaultManager: VaultManager? = null,
+    private val injectedVaultLockManager: VaultLockManager? = null
+) : AndroidViewModel(application) {
 
     val vaultManager: VaultManager by lazy {
-        val vaultDir = File(application.filesDir, "vault")
-        VaultManager.getInstance(vaultDir = vaultDir)
+        injectedVaultManager ?: run {
+            val vaultDir = File(application.filesDir, "vault")
+            VaultManager.getInstance(vaultDir = vaultDir)
+        }
     }
 
     val vaultLockManager: VaultLockManager by lazy {
-        VaultLockManager.getInstance(application, vaultManager)
+        injectedVaultLockManager ?: VaultLockManager.getInstance(application, vaultManager)
     }
 
     private val _uiState = MutableStateFlow<VaultUiState>(VaultUiState.Loading)

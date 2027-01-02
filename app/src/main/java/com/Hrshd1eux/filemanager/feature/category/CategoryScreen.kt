@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -74,8 +75,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -144,6 +146,9 @@ import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import com.Hrshd1eux.filemanager.core.storage.util.FileIntentDispatcher
 import com.Hrshd1eux.filemanager.core.storage.util.FileTypeResolver
 import com.Hrshd1eux.filemanager.core.thumbnail.FileThumbnailView
+import com.Hrshd1eux.filemanager.feature.archive.components.ArchiveTestDialog
+import com.Hrshd1eux.filemanager.feature.archive.components.ExtractOptionsBottomSheet
+import com.Hrshd1eux.filemanager.feature.archive.components.PasswordPromptDialog
 import com.Hrshd1eux.filemanager.feature.browser.components.BulkDeleteConfirmationDialog
 import com.Hrshd1eux.filemanager.feature.browser.components.DeleteConfirmationDialog
 import com.Hrshd1eux.filemanager.feature.browser.components.DestinationPickerDialog
@@ -181,6 +186,7 @@ fun CategoryScreen(
     val isOperating by viewModel.isOperating.collectAsStateWithLifecycle()
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val testReport by viewModel.testReport.collectAsStateWithLifecycle()
     val searchFocusRequester = remember { FocusRequester() }
 
     val audioController = remember { AudioPlaybackController.getInstance(context) }
@@ -209,6 +215,15 @@ fun CategoryScreen(
     var showStandardOverflowMenu by remember { mutableStateOf(false) }
     var showCompressDialog by remember { mutableStateOf(false) }
     var showBatchPropertiesDialog by remember { mutableStateOf(false) }
+    var nodeToExtract by remember { mutableStateOf<StorageNode?>(null) }
+    var nodeForCustomExtract by remember { mutableStateOf<StorageNode?>(null) }
+    var customExtractResolution by remember { mutableStateOf(com.Hrshd1eux.filemanager.core.operations.model.ConflictResolution.RENAME_AUTO) }
+    var customExtractVerify by remember { mutableStateOf(false) }
+    var showCustomExtractPicker by remember { mutableStateOf(false) }
+    var testingArchiveName by remember { mutableStateOf("") }
+    var pendingPasswordExtraction by remember {
+        mutableStateOf<Triple<StorageNode, File, Pair<com.Hrshd1eux.filemanager.core.operations.model.ConflictResolution, Boolean>>?>(null)
+    }
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
@@ -335,7 +350,7 @@ fun CategoryScreen(
                                     text = { Text(stringResource(R.string.action_send_arca_drop)) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Default.Wifi,
+                                            imageVector = Icons.Default.WifiTethering,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary
                                         )
@@ -770,6 +785,11 @@ fun CategoryScreen(
                                 onShare = { FileIntentDispatcher.share(context, it) },
                                 onSendTo = { FileIntentDispatcher.sendTo(context, it) },
                                 onShowInFolder = { onNavigateToDirectory(File(it.path).parent ?: "") },
+                                onExtract = { nodeToExtract = it },
+                                onTestArchive = {
+                                    testingArchiveName = it.name
+                                    viewModel.testArchive(it)
+                                },
                                 onRename = { nodeToRename = it },
                                 onDelete = { nodeToDelete = it },
                                 onProperties = { inspectedNode = it }
@@ -822,6 +842,11 @@ fun CategoryScreen(
                                 onShare = { FileIntentDispatcher.share(context, it) },
                                 onSendTo = { FileIntentDispatcher.sendTo(context, it) },
                                 onShowInFolder = { onNavigateToDirectory(File(it.path).parent ?: "") },
+                                onExtract = { nodeToExtract = it },
+                                onTestArchive = {
+                                    testingArchiveName = it.name
+                                    viewModel.testArchive(it)
+                                },
                                 onRename = { nodeToRename = it },
                                 onDelete = { nodeToDelete = it },
                                 onProperties = { inspectedNode = it }
@@ -902,6 +927,7 @@ fun CategoryScreen(
             storageProvider = remember { LocalFileSystemProvider() },
             title = "Move ${selectedNodes.size} item(s) to",
             confirmButtonText = stringResource(R.string.action_move_here),
+            sourceParentPaths = selectedNodes.mapNotNull { File(it.path).parent }.toSet(),
             onDestinationSelected = { destination, verifyIntegrity ->
                 showMoveDestinationPicker = false
                 viewModel.moveSelected(destination, verifyIntegrity)
@@ -1028,6 +1054,89 @@ fun CategoryScreen(
                     Text(stringResource(R.string.action_close))
                 }
             }
+        )
+    }
+
+    // Extract Options Popup (3-dot Extract on Archive items)
+    val extractTarget = nodeToExtract
+    if (extractTarget != null) {
+        ExtractOptionsBottomSheet(
+            archiveName = extractTarget.name,
+            isSelective = false,
+            onExtractToSubfolder = { resolution, verifyIntegrity ->
+                nodeToExtract = null
+                val parentDir = File(extractTarget.path).parentFile ?: File("/storage/emulated/0")
+                val targetDir = File(parentDir, FileTypeResolver.stripArchiveExtension(extractTarget.name))
+                if (viewModel.isArchiveEncrypted(extractTarget)) {
+                    pendingPasswordExtraction = Triple(extractTarget, targetDir, resolution to verifyIntegrity)
+                } else {
+                    viewModel.extractArchive(extractTarget, targetDir, resolution, verifyIntegrity = verifyIntegrity)
+                }
+            },
+            onExtractHere = { resolution, verifyIntegrity ->
+                nodeToExtract = null
+                val parentDir = File(extractTarget.path).parentFile ?: File("/storage/emulated/0")
+                if (viewModel.isArchiveEncrypted(extractTarget)) {
+                    pendingPasswordExtraction = Triple(extractTarget, parentDir, resolution to verifyIntegrity)
+                } else {
+                    viewModel.extractArchive(extractTarget, parentDir, resolution, verifyIntegrity = verifyIntegrity)
+                }
+            },
+            onExtractToCustom = { resolution, verifyIntegrity ->
+                nodeToExtract = null
+                nodeForCustomExtract = extractTarget
+                customExtractResolution = resolution
+                customExtractVerify = verifyIntegrity
+                showCustomExtractPicker = true
+            },
+            onDismiss = { nodeToExtract = null }
+        )
+    }
+
+    if (showCustomExtractPicker && nodeForCustomExtract != null) {
+        val targetArchive = nodeForCustomExtract!!
+        DestinationPickerDialog(
+            storageProvider = remember { LocalFileSystemProvider() },
+            title = stringResource(R.string.action_extract_to_ellipsis),
+            confirmButtonText = stringResource(R.string.action_extract_here),
+            onDestinationSelected = { dest, verifyFromPicker ->
+                showCustomExtractPicker = false
+                nodeForCustomExtract = null
+                val verifyFinal = customExtractVerify || verifyFromPicker
+                val targetDir = File(dest.path, FileTypeResolver.stripArchiveExtension(targetArchive.name))
+                if (viewModel.isArchiveEncrypted(targetArchive)) {
+                    pendingPasswordExtraction = Triple(targetArchive, targetDir, customExtractResolution to verifyFinal)
+                } else {
+                    viewModel.extractArchive(targetArchive, targetDir, customExtractResolution, verifyIntegrity = verifyFinal)
+                }
+            },
+            onDismiss = {
+                showCustomExtractPicker = false
+                nodeForCustomExtract = null
+            }
+        )
+    }
+
+    pendingPasswordExtraction?.let { (archive, destDir, options) ->
+        PasswordPromptDialog(
+            archiveName = archive.name,
+            onUnlock = { password ->
+                pendingPasswordExtraction = null
+                viewModel.extractArchive(archive, destDir, options.first, password = password, verifyIntegrity = options.second)
+            },
+            onDismiss = { pendingPasswordExtraction = null }
+        )
+    }
+
+    val currentTestReport = testReport
+    if (currentTestReport != null) {
+        ArchiveTestDialog(
+            archiveName = testingArchiveName,
+            isTesting = false,
+            progress = null,
+            report = currentTestReport,
+            onCancel = {},
+            onDismiss = { viewModel.dismissTestReport() }
         )
     }
 }
@@ -1413,6 +1522,8 @@ private fun CategoryListView(
     onShare: (StorageNode) -> Unit,
     onSendTo: (StorageNode) -> Unit,
     onShowInFolder: (StorageNode) -> Unit,
+    onExtract: (StorageNode) -> Unit,
+    onTestArchive: (StorageNode) -> Unit,
     onRename: (StorageNode) -> Unit,
     onDelete: (StorageNode) -> Unit,
     onProperties: (StorageNode) -> Unit,
@@ -1458,6 +1569,8 @@ private fun CategoryListView(
                         onShare = { onShare(node) },
                         onSendTo = { onSendTo(node) },
                         onShowInFolder = { onShowInFolder(node) },
+                        onExtract = { onExtract(node) },
+                        onTestArchive = { onTestArchive(node) },
                         onRename = { onRename(node) },
                         onDelete = { onDelete(node) },
                         onProperties = { onProperties(node) }
@@ -1480,6 +1593,8 @@ private fun CategoryListView(
                     onShare = { onShare(node) },
                     onSendTo = { onSendTo(node) },
                     onShowInFolder = { onShowInFolder(node) },
+                    onExtract = { onExtract(node) },
+                    onTestArchive = { onTestArchive(node) },
                     onRename = { onRename(node) },
                     onDelete = { onDelete(node) },
                     onProperties = { onProperties(node) }
@@ -1504,6 +1619,8 @@ private fun CategoryListItemRow(
     onShare: () -> Unit,
     onSendTo: () -> Unit,
     onShowInFolder: () -> Unit,
+    onExtract: () -> Unit,
+    onTestArchive: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onProperties: () -> Unit,
@@ -1648,6 +1765,24 @@ private fun CategoryListItemRow(
                                 onShare()
                             }
                         )
+                        if (FileTypeResolver.isArchive(node.name)) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_extract_ellipsis)) },
+                                leadingIcon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onExtract()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_test_archive)) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onTestArchive()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_show_in_folder)) },
                             leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },
@@ -1704,6 +1839,8 @@ private fun CategoryGridView(
     onShare: (StorageNode) -> Unit,
     onSendTo: (StorageNode) -> Unit,
     onShowInFolder: (StorageNode) -> Unit,
+    onExtract: (StorageNode) -> Unit,
+    onTestArchive: (StorageNode) -> Unit,
     onRename: (StorageNode) -> Unit,
     onDelete: (StorageNode) -> Unit,
     onProperties: (StorageNode) -> Unit,
@@ -1754,6 +1891,8 @@ private fun CategoryGridView(
                         onShare = { onShare(node) },
                         onSendTo = { onSendTo(node) },
                         onShowInFolder = { onShowInFolder(node) },
+                        onExtract = { onExtract(node) },
+                        onTestArchive = { onTestArchive(node) },
                         onRename = { onRename(node) },
                         onDelete = { onDelete(node) },
                         onProperties = { onProperties(node) }
@@ -1776,6 +1915,8 @@ private fun CategoryGridView(
                     onShare = { onShare(node) },
                     onSendTo = { onSendTo(node) },
                     onShowInFolder = { onShowInFolder(node) },
+                    onExtract = { onExtract(node) },
+                    onTestArchive = { onTestArchive(node) },
                     onRename = { onRename(node) },
                     onDelete = { onDelete(node) },
                     onProperties = { onProperties(node) }
@@ -1800,6 +1941,8 @@ private fun CategoryGridItemCard(
     onShare: () -> Unit,
     onSendTo: () -> Unit,
     onShowInFolder: () -> Unit,
+    onExtract: () -> Unit,
+    onTestArchive: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onProperties: () -> Unit,
@@ -1846,7 +1989,9 @@ private fun CategoryGridItemCard(
             ) {
                 // Centered Thumbnail
                 Box(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     FileThumbnailView(
@@ -1871,7 +2016,7 @@ private fun CategoryGridItemCard(
                         ),
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .size(24.dp)
+                            .size(48.dp)
                     )
                 }
 
@@ -1880,7 +2025,7 @@ private fun CategoryGridItemCard(
                     Box(modifier = Modifier.align(Alignment.TopEnd)) {
                         IconButton(
                             onClick = { showMenu = !showMenu },
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
@@ -1926,6 +2071,24 @@ private fun CategoryGridItemCard(
                                     onShare()
                                 }
                             )
+                            if (FileTypeResolver.isArchive(node.name)) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_extract_ellipsis)) },
+                                    leadingIcon = { Icon(Icons.Default.Unarchive, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onExtract()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_test_archive)) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onTestArchive()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_show_in_folder)) },
                                 leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null) },

@@ -160,7 +160,7 @@ fun ArchiveTestDialog(
                                 TestStatusRow(
                                     icon = Icons.Default.Check,
                                     iconColor = Color(0xFF4CAF50),
-                                    text = "%,d entries checked".format(report.totalEntries)
+                                    text = if (report.totalEntries == 1) "1 entry checked" else "%,d entries checked".format(report.totalEntries)
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 TestStatusRow(

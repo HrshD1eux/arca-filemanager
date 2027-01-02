@@ -207,7 +207,7 @@ class NetworkConnectionRepositoryImpl(
         runCatching {
             val dtos = json.decodeFromString<List<NetworkConnectionDto>>(jsonString)
             val importedConfigs = dtos.map { it.toModel() }
-            importedConfigs.forEach { it.validate() }
+            importedConfigs.forEach { it.validate(requireRuntimeSecrets = false) }
 
             val currentMap = _connections.value.associateBy { it.id }.toMutableMap()
             var addedCount = 0

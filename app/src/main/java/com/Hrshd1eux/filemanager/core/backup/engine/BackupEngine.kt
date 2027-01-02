@@ -378,7 +378,7 @@ class BackupEngine(
                         val target = item.destinationFile ?: File(destDir, item.relativePath)
                         try {
                             val targetCanonical = target.canonicalPath
-                            if (!targetCanonical.startsWith(destCanonical)) {
+                            if (targetCanonical != destCanonical && !targetCanonical.startsWith(destCanonical + File.separator)) {
                                 throw SecurityException("Security violation: Target is outside destination directory: $targetCanonical")
                             }
                             if (isRestrictedPath(targetCanonical)) {

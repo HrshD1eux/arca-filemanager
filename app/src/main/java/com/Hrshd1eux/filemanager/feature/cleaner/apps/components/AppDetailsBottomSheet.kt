@@ -50,6 +50,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +96,7 @@ fun AppDetailsBottomSheet(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
     var isHardTruthExpanded by remember { mutableStateOf(false) }
     var isExtraInfoExpanded by remember { mutableStateOf(false) }
@@ -103,6 +105,7 @@ fun AppDetailsBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         modifier = modifier
     ) {
         Column(
@@ -157,7 +160,7 @@ fun AppDetailsBottomSheet(
                 IconButton(
                     onClick = { onShareApk(app) },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
@@ -253,8 +256,7 @@ fun AppDetailsBottomSheet(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             IconButton(
-                                onClick = onRefresh,
-                                modifier = Modifier.size(24.dp)
+                                onClick = onRefresh
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
@@ -539,8 +541,9 @@ fun AppDetailsBottomSheet(
                                         )
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val permCount = app.extraInfo.requestedPermissionsCount
                                         Text(
-                                            text = "${app.extraInfo.requestedPermissionsCount} permissions",
+                                            text = "$permCount ${if (permCount == 1) "permission" else "permissions"}",
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface

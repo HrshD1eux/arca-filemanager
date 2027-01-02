@@ -79,10 +79,17 @@ class SevenZEngine(
             openSevenZFile(sevenZFile).use { szf ->
                 var entry: SevenZArchiveEntry? = szf.nextEntry
                 while (entry != null) {
+                    val usesAes = entry.contentMethods?.any {
+                        it.method == SevenZMethod.AES256SHA256
+                    } == true
+                    if (usesAes) return@use true
+                    if (!entry.isDirectory && entry.size > 0L) {
+                        szf.read()
+                    }
                     entry = szf.nextEntry
                 }
+                false
             }
-            false
         }.recover {
             it is ArchivePasswordRequiredException ||
             it is org.apache.commons.compress.PasswordRequiredException ||
@@ -217,7 +224,10 @@ class SevenZEngine(
             }
             extractedFilesCount
         }.recoverCatching { e ->
-            if (e is PasswordRequiredException || e.message?.contains("password", ignoreCase = true) == true) {
+            if (e is PasswordRequiredException ||
+                e.message?.contains("password", ignoreCase = true) == true ||
+                (password != null && password.isNotEmpty() && isWrong7zPasswordError(sevenZFile, e))
+            ) {
                 throw ArchivePasswordRequiredException("Password required or incorrect password to extract 7z archive.", e)
             }
             throw e
@@ -306,11 +316,19 @@ class SevenZEngine(
             }
             extractedFilesCount
         }.recoverCatching { e ->
-            if (e is PasswordRequiredException || e.message?.contains("password", ignoreCase = true) == true) {
+            if (e is PasswordRequiredException ||
+                e.message?.contains("password", ignoreCase = true) == true ||
+                (password != null && password.isNotEmpty() && isWrong7zPasswordError(sevenZFile, e))
+            ) {
                 throw ArchivePasswordRequiredException("Password required or incorrect password to extract 7z archive.", e)
             }
             throw e
         }
+    }
+
+    private fun isWrong7zPasswordError(sevenZFile: File, e: Throwable): Boolean {
+        if (e is CancellationException) return false
+        return (e is IOException || e.cause is IOException) && isEncrypted(sevenZFile)
     }
 
     /**

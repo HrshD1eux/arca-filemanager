@@ -64,6 +64,7 @@ import com.Hrshd1eux.filemanager.core.storage.apk.ApkInstallStatus
 import com.Hrshd1eux.filemanager.core.storage.apk.ApkInstaller
 import com.Hrshd1eux.filemanager.core.storage.apk.ApkPackageDetails
 import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -73,7 +74,8 @@ import java.io.File
 fun ApkInstallBottomSheet(
     apkFile: File,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     val context = LocalContext.current
     var details by remember { mutableStateOf<ApkPackageDetails?>(null) }
@@ -83,7 +85,7 @@ fun ApkInstallBottomSheet(
     LaunchedEffect(apkFile.absolutePath) {
         isLoading = true
         parseFailed = false
-        val result = withContext(Dispatchers.IO) {
+        val result = withContext(ioDispatcher) {
             ApkInstaller.parseApk(context, apkFile)
         }
         if (result != null) {

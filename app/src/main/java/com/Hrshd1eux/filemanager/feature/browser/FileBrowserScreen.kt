@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -53,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,7 +86,6 @@ import com.Hrshd1eux.filemanager.core.storage.util.FileFormatter
 import com.Hrshd1eux.filemanager.feature.properties.FilePropertiesSheet
 
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -98,7 +99,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tab
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.material.icons.filled.WifiTethering
 import com.Hrshd1eux.filemanager.core.drop.server.ArcaDropManager
 import com.Hrshd1eux.filemanager.feature.browser.components.BrowserTabBar
 import com.Hrshd1eux.filemanager.feature.browser.components.DualPaneBrowserView
@@ -477,11 +479,21 @@ fun FileBrowserScreen(
                                 FileIntentDispatcher.openWith(context, it)
                             }
                         },
+                        onCut = {
+                            viewModel.stageNodesForMove(selectedItems)
+                        },
+                        onStageCopy = {
+                            viewModel.stageNodesForCopy(selectedItems)
+                        },
                         onPlay = {
                             val mediaItem = selectedItems.firstOrNull { FileTypeResolver.isAudio(it.name) || FileTypeResolver.isVideo(it.name) }
                                 ?: selectedItems.firstOrNull()
                             if (mediaItem != null) {
-                                FileIntentDispatcher.view(context, mediaItem)
+                                if (FileTypeResolver.isAudio(mediaItem.name)) {
+                                    onNavigateToPreview(mediaItem.path, null, File(mediaItem.path).parent)
+                                } else {
+                                    FileIntentDispatcher.view(context, mediaItem)
+                                }
                             }
                         },
                         onProperties = {
@@ -500,33 +512,44 @@ fun FileBrowserScreen(
                         }
                     )
                 }
-            } else if (!effectiveDualPane && stagedTransfer != null && uiState is BrowserUiState.Success) {
-                val successState = uiState as BrowserUiState.Success
-                val currentFolder = StorageNode(
-                    id = successState.currentPath,
-                    name = successState.currentTitle,
-                    path = successState.currentPath,
-                    isDirectory = true
-                )
-                AnimatedVisibility(
-                    visible = true,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-                ) {
-                    StagedTransferFloatingBar(
-                        transfer = stagedTransfer!!,
-                        currentFolder = currentFolder,
-                        onCommitTransfer = {
-                            val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                            viewModel.commitStagedTransfer(
-                                destination = currentFolder,
-                                hasPermission = hasPermission
-                            )
-                        },
-                        onCancel = {
-                            viewModel.clearStagedTransfer()
-                        }
+            } else if (stagedTransfer != null) {
+                val pasteVm = if (effectiveDualPane && activePaneSide == PaneSide.RIGHT) {
+                    rightViewModel
+                } else {
+                    viewModel
+                }
+                val pasteSuccessState = if (effectiveDualPane && activePaneSide == PaneSide.RIGHT) {
+                    rightUiState as? BrowserUiState.Success
+                } else {
+                    uiState as? BrowserUiState.Success
+                }
+                if (pasteSuccessState != null) {
+                    val currentFolder = StorageNode(
+                        id = pasteSuccessState.currentPath,
+                        name = pasteSuccessState.currentTitle,
+                        path = pasteSuccessState.currentPath,
+                        isDirectory = true
                     )
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                    ) {
+                        StagedTransferFloatingBar(
+                            transfer = stagedTransfer!!,
+                            currentFolder = currentFolder,
+                            onCommitTransfer = {
+                                val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
+                                pasteVm.commitStagedTransfer(
+                                    destination = currentFolder,
+                                    hasPermission = hasPermission
+                                )
+                            },
+                            onCancel = {
+                                pasteVm.clearStagedTransfer()
+                            }
+                        )
+                    }
                 }
             }
         },
@@ -658,7 +681,7 @@ fun FileBrowserScreen(
                             if (isAdaptiveEligible) {
                                 IconButton(onClick = { userCollapsedDualPane = !userCollapsedDualPane }) {
                                     Icon(
-                                        imageVector = if (effectiveDualPane) Icons.AutoMirrored.Filled.ViewList else Icons.AutoMirrored.Filled.CompareArrows,
+                                        imageVector = if (effectiveDualPane) Icons.AutoMirrored.Filled.ViewList else Icons.Default.VerticalSplit,
                                         contentDescription = if (effectiveDualPane) "Collapse to Single Pane" else "Split into Dual-Pane",
                                         tint = if (effectiveDualPane) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
                                     )
@@ -790,7 +813,7 @@ fun FileBrowserScreen(
                                             text = { Text(if (effectiveDualPane) "Single Pane" else "Dual-Pane View") },
                                             leadingIcon = {
                                                 Icon(
-                                                    imageVector = if (effectiveDualPane) Icons.AutoMirrored.Filled.ViewList else Icons.AutoMirrored.Filled.CompareArrows,
+                                                    imageVector = if (effectiveDualPane) Icons.AutoMirrored.Filled.ViewList else Icons.Default.VerticalSplit,
                                                     contentDescription = null
                                                 )
                                             },
@@ -819,7 +842,7 @@ fun FileBrowserScreen(
                                     text = { Text(stringResource(R.string.browser_arca_drop_share)) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Default.Wifi,
+                                            imageVector = Icons.Default.WifiTethering,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary
                                         )
@@ -856,6 +879,23 @@ fun FileBrowserScreen(
                     actionSourceVm = paneVm
                     nodeToMove = node
                 },
+                onCutClick = { paneVm, node ->
+                    paneVm.stageNodesForMove(listOf(node))
+                },
+                onStageCopyClick = { paneVm, node ->
+                    paneVm.stageNodesForCopy(listOf(node))
+                },
+                onCompressClick = { paneVm, node ->
+                    actionSourceVm = paneVm
+                    nodeToCompress = node
+                },
+                onExtractClick = { paneVm, node ->
+                    actionSourceVm = paneVm
+                    nodeToExtract = node
+                },
+                onTestArchiveClick = { paneVm, node ->
+                    paneVm.testArchive(node)
+                },
                 onRenameClick = { paneVm, node ->
                     actionSourceVm = paneVm
                     nodeToRename = node
@@ -872,6 +912,7 @@ fun FileBrowserScreen(
                 },
                 onShareClick = { node -> FileIntentDispatcher.share(context, node) },
                 onInfoClick = { node -> selectedNodeForProperties = node },
+                onChecksumClick = { node -> nodeForChecksums = node },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -1257,6 +1298,7 @@ fun FileBrowserScreen(
             title = stringResource(R.string.action_move_to_ellipsis),
             confirmButtonText = stringResource(R.string.action_move_here),
             excludedPaths = if (targetToMove.isDirectory) setOf(targetToMove.path) else emptySet(),
+            sourceParentPaths = setOfNotNull(File(targetToMove.path).parent),
             favoritesRepository = targetVm.favoritesRepository,
             recentsRepository = targetVm.recentsRepository,
             lastMoveDestination = lastMoveDestination?.takeIf { it.path != targetToMove.path },
@@ -1294,6 +1336,7 @@ fun FileBrowserScreen(
             title = stringResource(R.string.browser_move_n_items_to, targetBulkMove.size),
             confirmButtonText = stringResource(R.string.action_move_here),
             excludedPaths = targetBulkMove.filter { it.isDirectory }.map { it.path }.toSet(),
+            sourceParentPaths = targetBulkMove.mapNotNull { File(it.path).parent }.toSet(),
             favoritesRepository = targetVm.favoritesRepository,
             recentsRepository = targetVm.recentsRepository,
             lastMoveDestination = lastMoveDestination?.takeIf { dest ->
@@ -1534,19 +1577,21 @@ fun FileBrowserScreen(
     // Extract Options Bottom Sheet
     val targetToExtract = nodeToExtract
     if (targetToExtract != null) {
+        val targetVm = actionSourceVm ?: viewModel
         ExtractOptionsBottomSheet(
             archiveName = targetToExtract.name,
             isSelective = false,
             onExtractToSubfolder = { resolution, verifyIntegrity ->
                 nodeToExtract = null
+                actionSourceVm = null
                 activeOperationTitle = "Extracting Archive"
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
                 val parentDir = File(targetToExtract.path).parentFile ?: File("/storage/emulated/0")
-                val targetDir = File(parentDir, File(targetToExtract.path).nameWithoutExtension)
-                if (viewModel.isArchiveEncrypted(targetToExtract)) {
+                val targetDir = File(parentDir, FileTypeResolver.stripArchiveExtension(targetToExtract.name))
+                if (targetVm.isArchiveEncrypted(targetToExtract)) {
                     pendingPasswordExtraction = Triple(targetToExtract, targetDir, resolution to verifyIntegrity)
                 } else {
-                    viewModel.extractArchive(
+                    targetVm.extractArchive(
                         archiveNode = targetToExtract,
                         destinationDir = targetDir,
                         conflictResolution = resolution,
@@ -1557,13 +1602,14 @@ fun FileBrowserScreen(
             },
             onExtractHere = { resolution, verifyIntegrity ->
                 nodeToExtract = null
+                actionSourceVm = null
                 activeOperationTitle = "Extracting Archive"
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
                 val parentDir = File(targetToExtract.path).parentFile ?: File("/storage/emulated/0")
-                if (viewModel.isArchiveEncrypted(targetToExtract)) {
+                if (targetVm.isArchiveEncrypted(targetToExtract)) {
                     pendingPasswordExtraction = Triple(targetToExtract, parentDir, resolution to verifyIntegrity)
                 } else {
-                    viewModel.extractArchive(
+                    targetVm.extractArchive(
                         archiveNode = targetToExtract,
                         destinationDir = parentDir,
                         conflictResolution = resolution,
@@ -1580,33 +1626,39 @@ fun FileBrowserScreen(
                 customExtractVerify = verifyIntegrity
                 showCustomExtractPicker = true
             },
-            onDismiss = { nodeToExtract = null }
+            onDismiss = {
+                nodeToExtract = null
+                actionSourceVm = null
+            }
         )
     }
 
     // Custom Extract Destination Picker Dialog
     if (showCustomExtractPicker && nodeForCustomExtract != null) {
         val currentExtractTarget = nodeForCustomExtract!!
+        val targetVm = actionSourceVm ?: viewModel
         DestinationPickerDialog(
-            storageProvider = viewModel.storageProvider,
+            storageProvider = targetVm.storageProvider,
             title = stringResource(R.string.action_extract_to_ellipsis),
             confirmButtonText = stringResource(R.string.action_extract_here),
-            favoritesRepository = viewModel.favoritesRepository,
-            recentsRepository = viewModel.recentsRepository,
-            destinationHistoryRepository = viewModel.lastDestinationRepository,
-            onDestinationSelected = { dest, _ ->
+            favoritesRepository = targetVm.favoritesRepository,
+            recentsRepository = targetVm.recentsRepository,
+            destinationHistoryRepository = targetVm.lastDestinationRepository,
+            onDestinationSelected = { dest, verifyFromPicker ->
                 showCustomExtractPicker = false
+                actionSourceVm = null
                 activeOperationTitle = "Extracting Archive"
                 val hasPermission = StoragePermissionManager.hasAllFilesAccess(context)
-                val targetDir = File(dest.path, File(currentExtractTarget.path).nameWithoutExtension)
-                if (viewModel.isArchiveEncrypted(currentExtractTarget)) {
-                    pendingPasswordExtraction = Triple(currentExtractTarget, targetDir, customExtractResolution to customExtractVerify)
+                val verifyFinal = customExtractVerify || verifyFromPicker
+                val targetDir = File(dest.path, FileTypeResolver.stripArchiveExtension(currentExtractTarget.name))
+                if (targetVm.isArchiveEncrypted(currentExtractTarget)) {
+                    pendingPasswordExtraction = Triple(currentExtractTarget, targetDir, customExtractResolution to verifyFinal)
                 } else {
-                    viewModel.extractArchive(
+                    targetVm.extractArchive(
                         archiveNode = currentExtractTarget,
                         destinationDir = targetDir,
                         conflictResolution = customExtractResolution,
-                        verifyIntegrity = customExtractVerify,
+                        verifyIntegrity = verifyFinal,
                         hasPermission = hasPermission
                     )
                 }
@@ -1615,6 +1667,7 @@ fun FileBrowserScreen(
             onDismiss = {
                 showCustomExtractPicker = false
                 nodeForCustomExtract = null
+                actionSourceVm = null
             }
         )
     }
@@ -1891,21 +1944,27 @@ private fun BreadcrumbBar(
                     shape = RoundedCornerShape(6.dp),
                     color = if (item.isCurrent) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
                     modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = !item.isCurrent) { onBreadcrumbClick(item) }
                 ) {
                     val displayName = if (item.name == "0" || item.name.isEmpty()) "Internal Storage" else item.name
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (item.isCurrent) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        fontWeight = if (item.isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (item.isCurrent) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (item.isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
         }

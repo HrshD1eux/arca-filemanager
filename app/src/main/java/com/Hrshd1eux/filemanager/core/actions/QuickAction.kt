@@ -2,6 +2,7 @@ package com.Hrshd1eux.filemanager.core.actions
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.InstallMobile
@@ -11,7 +12,6 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -35,7 +35,7 @@ enum class QuickActionType(
     SHARE("Share", Icons.Default.Share),
     PROPERTIES("Properties", Icons.Outlined.Info),
     EXTRACT("Extract", Icons.Default.Unarchive),
-    TEST("Test", Icons.Default.TaskAlt),
+    TEST("Test", Icons.AutoMirrored.Filled.FactCheck),
     ADD("Add", Icons.Default.Add),
     INSTALL("Install", Icons.Default.InstallMobile)
 }

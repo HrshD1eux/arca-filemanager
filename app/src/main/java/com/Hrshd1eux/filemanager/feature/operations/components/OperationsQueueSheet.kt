@@ -267,7 +267,7 @@ private fun ActiveOperationCard(
                     )
                 }
 
-                IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onCancel) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Cancel Operation",
@@ -376,7 +376,7 @@ private fun WaitingOperationCard(
                 )
             }
 
-            IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onCancel) {
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = "Remove from Queue",

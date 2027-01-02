@@ -115,7 +115,9 @@ fun FilePropertiesSheet(
                         "Counting contents..."
                     } else {
                         val details = folderDetails ?: FolderDetailsCalculator.FolderDetails()
-                        "${details.totalFiles} files, ${details.totalFolders} subfolders"
+                        val fileWord = if (details.totalFiles == 1L) "file" else "files"
+                        val folderWord = if (details.totalFolders == 1L) "subfolder" else "subfolders"
+                        "${details.totalFiles} $fileWord, ${details.totalFolders} $folderWord"
                     }
 
                     PropertyRow(

@@ -726,7 +726,7 @@ class ArcaFtpServer(
         return try {
             val rootCanonical = root.canonicalPath
             val targetCanonical = target.canonicalPath
-            if (targetCanonical == rootCanonical || targetCanonical.startsWith(rootCanonical + File.separator) || targetCanonical.startsWith(rootCanonical)) {
+            if (targetCanonical == rootCanonical || targetCanonical.startsWith(rootCanonical + File.separator)) {
                 target
             } else {
                 null // Blocked directory traversal!
@@ -735,7 +735,7 @@ class ArcaFtpServer(
             try {
                 val rootAbs = root.absolutePath
                 val targetAbs = target.absolutePath
-                if (targetAbs == rootAbs || targetAbs.startsWith(rootAbs + File.separator) || targetAbs.startsWith(rootAbs)) {
+                if (targetAbs == rootAbs || targetAbs.startsWith(rootAbs + File.separator)) {
                     target
                 } else null
             } catch (_: Exception) {

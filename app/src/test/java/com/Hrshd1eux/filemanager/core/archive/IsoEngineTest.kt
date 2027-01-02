@@ -72,7 +72,7 @@ class IsoEngineTest {
             conflictResolution = ConflictResolution.OVERWRITE
         )
 
-        assertTrue(result.isSuccess)
+        assertTrue("extractAll failed: ${result.exceptionOrNull()}", result.isSuccess)
         val extractedCount = result.getOrNull()
         assertNotNull(extractedCount)
         assertTrue("Extracted count must be > 0", extractedCount!! > 0)
@@ -96,7 +96,7 @@ class IsoEngineTest {
             conflictResolution = ConflictResolution.OVERWRITE
         )
 
-        assertTrue(result.isSuccess)
+        assertTrue("extractAll failed: ${result.exceptionOrNull()}", result.isSuccess)
         val extractedCount = result.getOrNull()
         assertNotNull(extractedCount)
         assertEquals(1, extractedCount)
@@ -108,7 +108,7 @@ class IsoEngineTest {
     @Test
     fun testArchive_validIso_returnsPassedReport() = runTest {
         val result = isoEngine.testArchive(sampleIsoFile)
-        assertTrue(result.isSuccess)
+        assertTrue("extractAll failed: ${result.exceptionOrNull()}", result.isSuccess)
 
         val report = result.getOrNull()
         assertNotNull(report)

@@ -557,4 +557,77 @@ class FileSearchViewModel @JvmOverloads constructor(
             }
         }
     }
+
+    private val _testReport = MutableStateFlow<com.Hrshd1eux.filemanager.core.archive.model.ArchiveIntegrityReport?>(null)
+    val testReport: StateFlow<com.Hrshd1eux.filemanager.core.archive.model.ArchiveIntegrityReport?> = _testReport.asStateFlow()
+
+    fun isArchiveEncrypted(archiveNode: StorageNode): Boolean {
+        return com.Hrshd1eux.filemanager.core.archive.engine.ArchiveOperationHelper.isArchiveEncrypted(
+            archiveFile = java.io.File(archiveNode.path),
+            ioDispatcher = ioDispatcher
+        )
+    }
+
+    fun extractArchive(
+        archiveNode: StorageNode,
+        destinationDir: java.io.File,
+        conflictResolution: ConflictResolution = ConflictResolution.RENAME_AUTO,
+        password: CharArray? = null,
+        verifyIntegrity: Boolean = false
+    ) {
+        viewModelScope.launch(ioDispatcher) {
+            _isOperating.value = true
+            _operationProgress.value = OperationProgress(totalFiles = 1, currentFileName = archiveNode.name)
+            try {
+                val res = com.Hrshd1eux.filemanager.core.archive.engine.ArchiveOperationHelper.extractArchive(
+                    archiveFile = java.io.File(archiveNode.path),
+                    destinationDir = destinationDir,
+                    conflictResolution = conflictResolution,
+                    password = password,
+                    verifyIntegrity = verifyIntegrity,
+                    ioDispatcher = ioDispatcher,
+                    onProgress = { _operationProgress.value = it }
+                )
+                val count = res.getOrThrow()
+                clearSelection()
+                val verifiedSuffix = if (verifyIntegrity) " (Verified ✓)" else ""
+                _userMessage.tryEmit("Extracted $count items to ${destinationDir.name}$verifiedSuffix")
+            } catch (e: CancellationException) {
+                _userMessage.tryEmit("Extraction cancelled")
+                throw e
+            } catch (t: Throwable) {
+                _userMessage.tryEmit("Extraction failed: ${t.localizedMessage ?: "Unknown error"}")
+            } finally {
+                if (password != null) java.util.Arrays.fill(password, '\u0000')
+                _isOperating.value = false
+                _operationProgress.value = null
+            }
+        }
+    }
+
+    fun testArchive(archiveNode: StorageNode, password: CharArray? = null) {
+        viewModelScope.launch(ioDispatcher) {
+            _isOperating.value = true
+            _operationProgress.value = OperationProgress(totalFiles = 1, currentFileName = archiveNode.name)
+            try {
+                val res = com.Hrshd1eux.filemanager.core.archive.engine.ArchiveOperationHelper.testArchive(
+                    archiveFile = java.io.File(archiveNode.path),
+                    password = password,
+                    ioDispatcher = ioDispatcher,
+                    onProgress = { _operationProgress.value = it }
+                )
+                _testReport.value = res.getOrThrow()
+            } catch (t: Throwable) {
+                _userMessage.tryEmit("Integrity test failed: ${t.localizedMessage ?: "Unknown error"}")
+            } finally {
+                if (password != null) java.util.Arrays.fill(password, '\u0000')
+                _isOperating.value = false
+                _operationProgress.value = null
+            }
+        }
+    }
+
+    fun dismissTestReport() {
+        _testReport.value = null
+    }
 }

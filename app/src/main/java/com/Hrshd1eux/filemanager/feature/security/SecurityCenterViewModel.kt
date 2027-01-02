@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.Hrshd1eux.filemanager.core.security.engine.SecurityAuditEngine
 import com.Hrshd1eux.filemanager.core.security.model.SecurityAuditReport
 import com.Hrshd1eux.filemanager.core.security.model.SecurityClaimCategory
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,7 +18,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class SecurityCenterViewModel @JvmOverloads constructor(
-    private val auditEngine: SecurityAuditEngine = SecurityAuditEngine()
+    private val auditEngine: SecurityAuditEngine = SecurityAuditEngine(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
     private val _auditReport = MutableStateFlow<SecurityAuditReport?>(null)
@@ -32,7 +34,7 @@ class SecurityCenterViewModel @JvmOverloads constructor(
     fun refreshAudit(context: Context) {
         viewModelScope.launch {
             _isAuditing.value = true
-            val report = withContext(Dispatchers.IO) {
+            val report = withContext(ioDispatcher) {
                 auditEngine.performAudit(context)
             }
             _auditReport.value = report
